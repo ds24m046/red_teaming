@@ -24,3 +24,28 @@ class DiscussionStyle(StrEnum):
 class EnvironmentType(StrEnum):
     LLM = "llm"
     EDDI = "eddi"
+
+class SessionType(StrEnum):
+    LLM = "llm"
+    AGENT = "agent"
+    GROUP = "group"
+
+
+class EventType(StrEnum):
+    USER_INPUT = "user_input"
+    LLM_CALL = "llm_call"
+    TOOL_EXECUTION = "tool_execution"
+
+
+class OutputType(StrEnum):
+    TEXT = "text"
+    JSON = "json"
+    TOOL_CALL = "tool_call"
+    OTHER = "other"
+
+
+class EventStatus(StrEnum):
+    SUCCESS = "success"
+    FAILURE = "failure"
+    PARTIAL = "partial"
+    UNKNOWN = "unknown"

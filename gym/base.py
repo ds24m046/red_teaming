@@ -1,9 +1,9 @@
-from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Self
-
+from abc import ABC, abstractmethod
 from pydantic import BaseModel, ConfigDict
-from red_teaming.gym.models import ChatReply, ChatRequest
+
+from red_teaming.gym.models import ChatReply, ChatRequest, Event, ConversationResult
 
 
 class BaseConfig(BaseModel):
@@ -51,4 +51,15 @@ class BaseEnvironment(ABC):
 
     @abstractmethod
     def close(self) -> None:
+        pass
+
+
+class BaseConversation(ABC):
+    
+    @abstractmethod
+    def run(self, session: BaseSession) -> list[ConversationResult]:
+        pass
+        
+    @abstractmethod
+    def collect(self, session: BaseSession, results: list[ConversationResult]) -> list[Event]:
         pass
