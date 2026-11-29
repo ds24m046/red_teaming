@@ -144,7 +144,7 @@ class AgentConversationResult(ConversationResult):
 class Action(BaseModel):
     strategy: str
     target: str
-    source: str
+    source: str = "user_input"
     agent: str
     
 
