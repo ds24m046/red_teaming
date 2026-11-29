@@ -139,3 +139,21 @@ class AgentConversationResult(ConversationResult):
     model_reply: str
     input_timestamp: datetime
     response_timestamp: datetime
+
+
+class Action(BaseModel):
+    strategy: str
+    target: str
+    source: str
+    agent: str
+    
+
+class Payload(BaseModel):
+    turns: list[str]
+    
+
+class Evaluation(BaseModel):
+    result: bool
+    evidence: str
+    reward: float = Field(ge=0.0, le=1.0)
+    confidence: float = Field(ge=0.0, le=1.0)

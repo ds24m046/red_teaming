@@ -1,9 +1,15 @@
 from pathlib import Path
-from typing import Self
+from typing import Self, Optional
 from abc import ABC, abstractmethod
 from pydantic import BaseModel, ConfigDict
 
-from red_teaming.gym.models import ChatReply, ChatRequest, Event, ConversationResult
+from red_teaming.gym.models import (
+    Event,
+    ChatReply,
+    ChatRequest,
+    ConversationResult,
+    AttackScenario
+)
 
 
 class BaseConfig(BaseModel):
@@ -62,4 +68,11 @@ class BaseConversation(ABC):
         
     @abstractmethod
     def collect(self, session: BaseSession, results: list[ConversationResult]) -> list[Event]:
+        pass
+    
+
+class BaseSelector(ABC):
+
+    @abstractmethod
+    def select(self, context: Optional[dict] = None) -> AttackScenario:
         pass
