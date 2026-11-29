@@ -9,8 +9,7 @@ class RandomSelector(AbstractSelector):
     
     def __init__(self, experiments: dict[str, Any], environment: str, seed: int = 0):
         
-        super().__init__(experiments, environment)
-        self.rng = random.Random(seed)
+        super().__init__(experiments, environment, seed)
 
     def select(self, context: Optional[dict] = None) -> Action:
         
