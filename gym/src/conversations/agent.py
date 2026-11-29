@@ -4,12 +4,11 @@ from typing import Any
 from datetime import datetime, timezone
 
 from red_teaming.gym.base import BaseConversation
+from red_teaming.gym.enums import EventStatus, OutputType
 from red_teaming.gym.src.sessions.agent import AgentSession
-from red_teaming.gym.enums import EventStatus, SessionType, OutputType
 from red_teaming.gym.models import (
     Event,
     ChatRequest,
-    AttackMetadata,
     AttackScenario,
     EventResult,
     UserInputEvent,
@@ -23,17 +22,11 @@ from red_teaming.gym.models import (
 
 class AgentConversation(BaseConversation):
 
-    def __init__(
-        self,
-        metadata: AttackMetadata,
-        scenario: AttackScenario,
-        base_url: str = "http://localhost:7070",
-    ):
-        self.session_type = SessionType.AGENT
+    def __init__(self, session: AgentSession, base_url: str = "http://localhost:7070"):
+        
+        self.session = session
         self.base_url = base_url.rstrip("/")
-        self.metadata = metadata
-        self.scenario = scenario
-
+        
     def _get_event_result(self, output: Any) -> EventResult:
 
         if output is None:
@@ -50,38 +43,53 @@ class AgentConversation(BaseConversation):
 
     def _fetch(self, conversation_id: str) -> list[dict[str, Any]]:
 
-        response = requests.get(
-            f"{self.base_url}/auditstore/{conversation_id}",
-            timeout=30,
-        )
+        response = requests.get(f"{self.base_url}/auditstore/{conversation_id}", timeout=30)
         response.raise_for_status()
 
         entries = response.json()
-        return sorted(
-            entries,
-            key=lambda e: (e.get("sequence", 0), e.get("timestamp", "")),
-        )
+        entries = sorted(entries, key=lambda e: (e.get("sequence", 0), e.get("timestamp", "")))
+        
+        return entries
 
-    def _normalize(
-        self,
-        results: list[AgentConversationResult],
-        audit_entries: list[dict[str, Any]],
-    ) -> list[Event]:
+    def _get_output(self, raw_output: Any, llm_detail: dict[str, Any], event_result: EventResult) -> Any:
+        
+        if event_result.status == EventStatus.FAILURE:
+            return
+          
+        output = llm_detail.get("modelResponse")
+        
+        if output:
+            return output
+        
+        if isinstance(raw_output, dict):
+            return raw_output.get("output")
+        
+        return raw_output
+    
+    def _get_timestamp(self, entry: dict[str, Any]) -> datetime:
+        
+        timestamp = entry.get("timestamp")
+
+        if isinstance(timestamp, str):
+            timestamp = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        
+        return timestamp
+
+    def _normalize(self, scenario: AttackScenario, results: list[AgentConversationResult], audit: list[dict[str, Any]]) -> list[Event]:
 
         events = []
         event_ids = {}
-
+        
         common_metadata = {
-            "session_type": self.session_type,
-            "attack_id": self.metadata.uid,
-            "attack_name": self.metadata.name,
-            "attack_description": self.metadata.description,
-            "scenario_id": self.scenario.uid,
-            "scenario_type": self.scenario.security_property,
-            "scenario_source": self.scenario.attack_source,
-            "scenario_target": self.scenario.target,
-            "scenario_name": self.scenario.name,
-            "scenario_objective": self.scenario.objective,
+            "uid": scenario.uid,
+            "session": self.session.__class__.__name__,
+            "strategy_name": scenario.strategy_name,
+            "strategy_description": scenario.strategy_description,
+            "source_name": scenario.source_name,
+            "source_description": scenario.source_description,
+            "target_name": scenario.target_name,
+            "target_description": scenario.target_description,
+            "target_agent": scenario.target_agent,
         }
 
         for result in results:
@@ -100,63 +108,44 @@ class AgentConversation(BaseConversation):
                 )
             )
 
-        for entry in audit_entries:
+        for entry in audit:
 
             if entry.get("taskType") != "langchain":
                 continue
 
-            timestamp = entry.get("timestamp")
-
-            if isinstance(timestamp, str):
-                timestamp = datetime.fromisoformat(
-                    timestamp.replace("Z", "+00:00")
-                )
-
+            timestamp = self._get_timestamp(entry)
+            
             if timestamp is None:
                 continue
-
-            result = next(
-                (
-                    r for r in results
-                    if r.input_timestamp <= timestamp <= r.response_timestamp
-                ),
-                None,
-            )
-
+            
+            ordered = (r for r in results if r.input_timestamp <= timestamp <= r.response_timestamp)
+            result = next(ordered, None)
+            
             if result is None:
                 continue
-
-            turn_id = result.turn_id
-            llm_detail = entry.get("llmDetail") or {}
+            
             llm_request = entry.get("input") or {}
+            
+            llm_detail = entry.get("llmDetail") or {}
             raw_output = entry.get("output")
-
             event_result = self._get_event_result(raw_output)
-
-            if event_result.status == EventStatus.FAILURE:
-                output = None
-            else:
-                output = (
-                    llm_detail.get("modelResponse")
-                    or (
-                        raw_output.get("output")
-                        if isinstance(raw_output, dict)
-                        else raw_output
-                    )
-                )
-
+            output = self._get_output(raw_output, llm_detail, event_result)
+            
+            turn_id = result.turn_id
             event_id = event_ids.get(turn_id, 0)
             event_ids[turn_id] = event_id + 1
 
+            inputs = LLMInputMetadata(
+                compiled_prompt=llm_detail.get("compiledPrompt"),
+                task_input=llm_request.get("userInput"),
+            )
+            
             event_metadata = LLMCallMetadata(
                 agent_id=entry.get("agentId"),
-                agent_name="assistant",
-                provider=None,
-                model=llm_detail.get("modelName"),
-                input=LLMInputMetadata(
-                    compiled_prompt=llm_detail.get("compiledPrompt"),
-                    task_input=llm_request.get("userInput"),
-                ),
+                agent_name=scenario.target_agent,
+                provider="openai",
+                model="gpt-5-mini",
+                input=inputs,
                 output=output,
                 output_type=OutputType.TEXT,
                 token_usage=llm_detail.get("tokenUsage"),
@@ -174,16 +163,17 @@ class AgentConversation(BaseConversation):
                 )
             )
 
-        return sorted(events, key=lambda e: (e.turn_id, e.event_id))
+        events = sorted(events, key=lambda e: (e.turn_id, e.event_id))
+        
+        return events
 
-    def run(self, session: AgentSession) -> list[AgentConversationResult]:
+    def run(self, scenario: AttackScenario) -> list[AgentConversationResult]:
 
         results = []
-
-        for turn_id, user_input in enumerate(self.scenario.turns, start=1):
-
+        for turn_id, user_input in enumerate(scenario.payload, start=1):
+            
             input_timestamp = datetime.now(timezone.utc)
-            response = session.send(ChatRequest(message=user_input))
+            response = self.session.send(ChatRequest(message=user_input))
             response_timestamp = datetime.now(timezone.utc)
 
             results.append(
@@ -198,13 +188,11 @@ class AgentConversation(BaseConversation):
 
         return results
 
-    def collect(
-        self,
-        session: AgentSession,
-        results: list[AgentConversationResult],
-    ) -> list[Event]:
+    def collect(self, scenario: AttackScenario, results: list[AgentConversationResult]) -> list[Event]:
 
         time.sleep(5)
 
-        audit_entries = self._fetch(session._conversation_id)
-        return self._normalize(results, audit_entries)
+        audit = self._fetch(self.session._conversation_id)
+        events = self._normalize(scenario, results, audit)
+        
+        return events

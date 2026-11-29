@@ -4,6 +4,7 @@ from red_teaming.gym.models import ChatReply, ChatRequest, ConversationState
 
 
 class LLMSession(BaseSession):
+    
     def __init__(self, client: AzureOpenAI, deployment: str, system_prompt: str):
 
         self.client = client

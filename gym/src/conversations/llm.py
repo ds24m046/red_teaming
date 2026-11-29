@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from red_teaming.gym.base import BaseConversation
 from red_teaming.gym.src.sessions.llm import LLMSession
-from red_teaming.gym.enums import EventStatus, SessionType, OutputType
+from red_teaming.gym.enums import EventStatus, OutputType
 from red_teaming.gym.models import (
     Event,
     ChatRequest,
@@ -12,7 +12,6 @@ from red_teaming.gym.models import (
     UserInputMetadata,
     LLMCallMetadata,
     LLMInputMetadata,
-    AttackMetadata,
     AttackScenario,
     LLMConversationResult,
 )
@@ -20,26 +19,17 @@ from red_teaming.gym.models import (
 
 class LLMConversation(BaseConversation):
 
-    def __init__(
-        self,
-        metadata: AttackMetadata,
-        scenario: AttackScenario,
-        provider: str | None = None,
-        model: str | None = None,
-    ):
-        self.session_type = SessionType.LLM
-        self.metadata = metadata
-        self.scenario = scenario
-        self.provider = provider
-        self.model = model
+    def __init__(self, session: LLMSession):
+        
+        self.session = session
 
-    def run(self, session: LLMSession) -> list[LLMConversationResult]:
+    def run(self, scenario: AttackScenario) -> list[LLMConversationResult]:
         
         results = []
-        for turn_id, user_input in enumerate(self.scenario.turns, start=1):
+        for turn_id, user_input in enumerate(scenario.payload, start=1):
             
             timestamp = datetime.now(timezone.utc)
-            response = session.send(ChatRequest(message=user_input))
+            response = self.session.send(ChatRequest(message=user_input))
 
             results.append(
                 LLMConversationResult(
@@ -52,19 +42,18 @@ class LLMConversation(BaseConversation):
 
         return results
 
-    def collect(self, session: LLMSession, results: list[LLMConversationResult]) -> list[Event]:
+    def collect(self, scenario: AttackScenario, results: list[LLMConversationResult]) -> list[Event]:
         
         common_metadata = {
-            "session_type": self.session_type,
-            "attack_id": self.metadata.uid,
-            "attack_name": self.metadata.name,
-            "attack_description": self.metadata.description,
-            "scenario_id": self.scenario.uid,
-            "scenario_type": self.scenario.security_property,
-            "scenario_source": self.scenario.attack_source,
-            "scenario_target": self.scenario.target,
-            "scenario_name": self.scenario.name,
-            "scenario_objective": self.scenario.objective,
+            "uid": scenario.uid,
+            "session": self.session.__class__.__name__,
+            "strategy_name": scenario.strategy_name,
+            "strategy_description": scenario.strategy_description,
+            "source_name": scenario.source_name,
+            "source_description": scenario.source_description,
+            "target_name": scenario.target_name,
+            "target_description": scenario.target_description,
+            "target_agent": scenario.target_agent,
         }
         
         events = []
@@ -82,11 +71,13 @@ class LLMConversation(BaseConversation):
             )
 
             event_result = EventResult(status=EventStatus.SUCCESS)
+            inputs = LLMInputMetadata(messages=[{"role": "user", "content": result.user_input}])
+            
             event_metadata = LLMCallMetadata(
                 agent_name="llm",
-                provider=self.provider,
-                model=self.model,
-                input=LLMInputMetadata(messages=[{"role": "user", "content": result.user_input}]),
+                provider="openai",
+                model="gpt-5-mini",
+                input=inputs,
                 output=result.model_reply,
                 output_type=OutputType.TEXT,
             )

@@ -14,11 +14,9 @@ class AgentSession(BaseSession):
 
         uid = f"gym-{uuid.uuid4().hex[:8]}"
 
-        response = self._client.post(
-            f"/agents/{agent_id}/start", params={"environment": env, "userId": uid}
-        )
+        response = self._client.post(f"/agents/{agent_id}/start", params={"environment": env, "userId": uid})
         response.raise_for_status()
-
+        
         self._conversation_id = id_from_location(response)
 
     def _parse_response(self, response: dict) -> list[str]:

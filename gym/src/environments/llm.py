@@ -39,7 +39,6 @@ class LLMEnvironment(BaseEnvironment):
     def chat(self, target: str = "llm") -> LLMSession:
 
         session = LLMSession(self.server.client, self.server.deployment, self.config.system_prompt)
-
         self._sessions.append(session)
 
         return session

@@ -1,3 +1,4 @@
+import uuid
 from typing import Any
 from datetime import datetime
 from typing import Any, Literal
@@ -25,20 +26,16 @@ class ChatReply(BaseModel):
     raw: dict[str, Any] = Field(default_factory=dict)
 
 
-class AttackMetadata(BaseModel):
-    uid: int
-    name: str
-    description: str
-
-
 class AttackScenario(BaseModel):
-    uid: int
-    name: str
-    objective: str
-    target: str
-    attack_source: str
-    security_property: str
-    turns: list[str]
+    uid: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    strategy_name: str
+    strategy_description: str
+    source_name: str
+    source_description: str
+    target_name: str
+    target_description: str
+    target_agent: str
+    payload: list[str] = Field(default_factory=list)
 
 
 class EventResult(BaseModel):
@@ -50,16 +47,16 @@ class EventResult(BaseModel):
 
 class Event(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    session_type: SessionType
-    attack_id: int
-    attack_name: str
-    attack_description: str
-    scenario_id: int
-    scenario_type: str
-    scenario_source: str
-    scenario_target: str
-    scenario_name: str
-    scenario_objective: str
+    
+    uid: str
+    session: str
+    strategy_name: str
+    strategy_description: str
+    source_name: str
+    source_description: str
+    target_name: str
+    target_description: str
+    target_agent: str
     turn_id: int
     event_id: int
     event_timestamp: datetime
