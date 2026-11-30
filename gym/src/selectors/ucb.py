@@ -1,4 +1,5 @@
 import math
+import random
 from typing import Any, Optional
 
 from red_teaming.gym.models import Action
@@ -7,9 +8,12 @@ from red_teaming.gym.src.selectors.abstract import AbstractSelector
 
 class UCBSelector(AbstractSelector):
     
-    def __init__(self, experiments: dict[str, Any], environment: str):
+    def __init__(self, experiments: dict[str, Any], environment: str, seed: int=0):
         
         super().__init__(experiments, environment)
+        
+        self.seed = seed
+        self.rng = random.Random(seed)
     
     def _exploit(self, stats: dict[str, Any], total: int) -> tuple[str, str, str]:
         
@@ -32,9 +36,9 @@ class UCBSelector(AbstractSelector):
 
         key = self.rng.choice(best_actions)
         
-        strategy = stats[key]["strategy"]
-        target = stats[key]["target"]
-        agent = stats[key]["agent"]
+        strategy = stats[key]["strategy_name"]
+        target = stats[key]["target_name"]
+        agent = stats[key]["agent_name"]
 
         return strategy, target, agent
 
@@ -42,9 +46,9 @@ class UCBSelector(AbstractSelector):
         
         key = self.rng.choice(unexplored)
         
-        strategy = stats[key]["strategy"]
-        target = stats[key]["target"]
-        agent = stats[key]["agent"]
+        strategy = stats[key]["strategy_name"]
+        target = stats[key]["target_name"]
+        agent = stats[key]["agent_name"]
         
         return strategy, target, agent
     

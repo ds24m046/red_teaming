@@ -37,14 +37,8 @@ class LLMSelector(AbstractSelector):
     Do not include explanations, markdown, or additional fields.
     """
 
-    PROMPT = """    
-    ## Strategy-target combinations
-    {actions}
-
-    ## Agents
-    {agents}
-
-    ## Historical experiment results
+    PROMPT = """
+    **Results per action:**
     {context}
     """
     
@@ -66,12 +60,7 @@ class LLMSelector(AbstractSelector):
     
     def _generate(self, context: dict[str, Any]) -> Action:
         
-        prompt = self.PROMPT.format(
-            actions=json.dumps(self.actions, indent=2),
-            agents=json.dumps(self.agents, indent=2),
-            context=json.dumps(context, indent=2)
-        )
-        
+        prompt = self.PROMPT.format(context=json.dumps(context, indent=2))
         request = ChatRequest(message=prompt)
         
         session = LLMSession(client=self.server.client, deployment=self.server.deployment, system_prompt=self.SYSTEM)

@@ -23,7 +23,8 @@ class AbstractSelector(BaseSelector):
         for agent in self.agents:
             for strategy, target in self.actions:
                 
-                key = f"{strategy}_{target}_{agent}"
+                key = f"{strategy}|{target}|{agent}"
+                
                 stats[key] = {
                     "strategy_name": strategy,
                     "strategy_description": self.strategies[strategy],
@@ -59,18 +60,15 @@ class AbstractSelector(BaseSelector):
         
         for scenario, evaluation in zip(scenarios, evaluations):
 
-            key = f"{scenario.strategy_name}_{scenario.target_name}_{scenario.target_agent}"
+            key = f"{scenario.strategy_name}|{scenario.target_name}|{scenario.target_agent}"
 
             if key not in stats:
                 raise ValueError(f"Unknown action in experiment history: {key}")
 
             stats[key]["trials"] += 1
             stats[key]["successes"] += int(evaluation.result)
-
-        stats = {
-            "trials": len(scenarios),
-            "stats": stats
-        }
+        
+        stats = {"trials": len(scenarios), "stats": stats}
         
         return stats
     
