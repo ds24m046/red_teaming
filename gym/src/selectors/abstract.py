@@ -1,4 +1,3 @@
-import random
 from typing import Any, Optional
 
 from red_teaming.gym.base import BaseSelector
@@ -7,19 +6,35 @@ from red_teaming.gym.models import Action, AttackScenario, Evaluation
 
 class AbstractSelector(BaseSelector):
 
-    def __init__(
-        self,
-        experiments: dict[str, Any],
-        environment: str,
-        seed: int = 0):
+    def __init__(self, experiments: dict[str, Any], environment: str):
         
         self.environment = environment
         self.experiments = experiments
-        self.seed = seed
         
+        self.sources = experiments['sources']
+        self.targets = experiments['targets']
+        self.strategies = experiments['strategies']
         self.agents = experiments['environments'][environment]['agents']
         self.actions = experiments['environments'][environment]['actions']
-        self.rng = random.Random(seed)
+
+    def _initialize(self) -> dict[str, Any]:
+        
+        stats = {}
+        for agent in self.agents:
+            for strategy, target in self.actions:
+                
+                key = f"{strategy}_{target}_{agent}"
+                stats[key] = {
+                    "strategy_name": strategy,
+                    "strategy_description": self.strategies[strategy],
+                    "target_name": target,
+                    "target_description": self.targets[target],
+                    "agent_name": agent,
+                    "trials": 0,
+                    "successes": 0
+                }
+        
+        return stats
     
     def to_scenario(self, action: Action) -> AttackScenario:
         
@@ -36,7 +51,28 @@ class AbstractSelector(BaseSelector):
         return scenario
     
     def build(self, scenarios: list[AttackScenario], evaluations: list[Evaluation]) -> dict[str, Any]:
-        raise NotImplementedError("Subclasses must implement the build method.")
+        
+        if len(scenarios) != len(evaluations):
+            raise ValueError("Scenarios and evaluations must have equal lengths.")
+        
+        stats = self._initialize()
+        
+        for scenario, evaluation in zip(scenarios, evaluations):
+
+            key = f"{scenario.strategy_name}_{scenario.target_name}_{scenario.target_agent}"
+
+            if key not in stats:
+                raise ValueError(f"Unknown action in experiment history: {key}")
+
+            stats[key]["trials"] += 1
+            stats[key]["successes"] += int(evaluation.result)
+
+        stats = {
+            "trials": len(scenarios),
+            "stats": stats
+        }
+        
+        return stats
     
     def select(self, context: Optional[dict] = None) -> AttackScenario:
         raise NotImplementedError("Subclasses must implement the select method.")
