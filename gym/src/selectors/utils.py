@@ -8,7 +8,7 @@ from red_teaming.gym.configs.models.servers.llm import LLMServerConfig
 def create_selector(
     name: str,
     experiments: dict,
-    environment: BaseEnvironment,
+    environment: str,
     config: LLMServerConfig,
     seed: int=0
 ) -> BaseSelector:

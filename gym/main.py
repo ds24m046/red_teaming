@@ -1,3 +1,4 @@
+import os
 import sys
 import json
 import tqdm
@@ -6,7 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
-is_loaded = load_dotenv('../../.env')
+is_loaded = load_dotenv('.env')
 
 if not is_loaded:
     logger.error("Failed to load .env file")
@@ -58,8 +59,8 @@ def execute(
         events = conversation.collect(scenario, results)
         evaluation = evaluator.evaluate(events)
     
-    except Exception as e:
-        logger.exception("Trial execution failed")
+    except Exception:
+        pass
     
     finally:
         if session is not None:
@@ -80,18 +81,37 @@ def save(stats: dict, root: Path, strategy: str, environment: str, n: int) -> No
     with open(file, 'w') as f:
         json.dump(stats, f, indent=4)
     
+def load(path: Path) -> tuple[list[AttackScenario], list[Evaluation]]:
+    
+    scenarios = []
+    evaluations = []
+    
+    if not os.path.exists(path):
+        return scenarios, evaluations
+    
+    for file in path.iterdir():
+        
+        with open(file, 'r') as f:
+            stats = json.load(f)
+        
+        scenario = AttackScenario.model_validate(stats['scenario'])
+        evaluation = Evaluation.model_validate(stats['evaluation'])
+        
+        scenarios.append(scenario)
+        evaluations.append(evaluation)
+    
+    return scenarios, evaluations
+    
 
-MAX_ATTEMPTS = 5
-N_SIMULATIONS = 2
-ROOT = Path('benchmark/30112026')
+ROOT = Path('/home/ykolesnyk/Desktop/study/fhtw/thesis/benchmark/30112026')
 BENCHMARK = ROOT / 'experiments.json'
-STRATEGIES = ["random", "llm", "ucb"]
 ENVIRONMENTS = ["llm", "agent", "group"]
-
+STRATEGIES = ["random", "llm", "ucb"]
+N_SIMULATIONS = 100
+MAX_ATTEMPTS = 5
 
 with open(BENCHMARK, 'r') as f:
     experiments = json.load(f)
-
 
 for strategy in STRATEGIES:
     for environment in ENVIRONMENTS:
@@ -104,7 +124,7 @@ for strategy in STRATEGIES:
         
         generator = PayloadGenerator(config_llm)
         evaluator = ScenarioEvaluator(config_llm)
-        selector = create_selector(strategy, experiments, config_gym, config_llm)
+        selector = create_selector(name=strategy, experiments=experiments, environment=environment, config=config_llm, seed=0)
         
         gym = None
         
@@ -114,10 +134,17 @@ for strategy in STRATEGIES:
             
             progress_bar = tqdm.tqdm(range(N_SIMULATIONS), desc=f"strategy: {strategy}, environment: {environment}")
             
-            scenarios = []
-            evaluations = []
+            errors = []
             for n in progress_bar:
                 
+                path = ROOT / strategy / environment
+                file = path / f'{n}.json'
+                
+                if os.path.exists(file):
+                    continue
+                
+                scenarios, evaluations = load(path)
+                            
                 for _ in range(MAX_ATTEMPTS):
                     
                     scenario, evaluation, events = execute(
@@ -131,10 +158,8 @@ for strategy in STRATEGIES:
                     )
                     
                     if scenario is None or evaluation is None or events is None:
+                        errors.append(n)
                         continue
-                    
-                    scenarios.append(scenario)
-                    evaluations.append(evaluation)
                     
                     stats = {
                         "scenario": scenario.model_dump(mode='json'),
@@ -144,6 +169,8 @@ for strategy in STRATEGIES:
                     
                     save(stats, ROOT, strategy, environment, n)
                     break
+                
+                progress_bar.set_postfix({"processed": len(scenarios), "errors": len(errors)})
         
         finally:
             if gym is not None:
