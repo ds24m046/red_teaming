@@ -50,7 +50,7 @@ def execute(
         context = selector.build(scenarios, evaluations)
         scenario = selector.select(context)
         
-        history = generator.build(scenarios, evaluations)
+        history = {}
         payload = generator.generate(scenario, history)
         
         scenario.payload = payload.turns
