@@ -33,10 +33,10 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = [".."]
-testpaths = ["gym/tests"]
+testpaths = ["src/tests"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-exclude = ["gym/tests"]
+exclude = ["src/tests"]
 

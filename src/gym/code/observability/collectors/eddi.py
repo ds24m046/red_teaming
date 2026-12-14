@@ -1,0 +1,252 @@
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+from httpx import Client
+
+from red_teaming.src.gym.code.abstract import BaseCollector
+from red_teaming.src.gym.code.enums import EventStatus, OutputType
+from red_teaming.src.gym.models.lifecycle.conversation import GroupConversationResult
+from red_teaming.src.gym.models.observability.events import (
+    Event,
+    EventResult,
+    GuardrailEvent,
+    LLMCallEvent,
+    ToolExecutionEvent,
+    UserInputEvent,
+)
+from red_teaming.src.gym.models.observability.metadata import (
+    GuardrailMetadata,
+    LLMCallMetadata,
+    LLMInfo,
+    LLMInputMetadata,
+    ToolExecutionMetadata,
+    UserInputMetadata,
+)
+
+
+class EddiAuditCollector(BaseCollector):
+    """Builds events from the EDDI audit store of every group member conversation."""
+
+    def __init__(
+        self,
+        client: Client,
+        llm_info: dict[str, LLMInfo] | None = None,
+        audit_delay_s: float = 5.0,
+    ):
+
+        self._client = client
+        self._llm_info = llm_info or {}
+        self._audit_delay_s = audit_delay_s
+
+    def _fetch(self, conversation_id: str) -> list[dict[str, Any]]:
+
+        response = self._client.get(f"/auditstore/{conversation_id}")
+        response.raise_for_status()
+
+        entries = response.json()
+        entries = sorted(entries, key=lambda e: (e.get("sequence", 0), e.get("timestamp", "")))
+
+        return entries
+
+    def _fetch_turn(self, result: GroupConversationResult) -> list[dict[str, Any]]:
+
+        turn_entries = []
+        for agent_id, conversation_id in result.member_conversation_ids.items():
+
+            display_name = result.member_display_names.get(agent_id, "unknown")
+            entries = self._fetch(conversation_id)
+
+            turn_entries.extend({**entry, "_agent_name": display_name} for entry in entries)
+
+        return sorted(turn_entries, key=lambda e: e.get("timestamp", ""))
+
+    @staticmethod
+    def _get_event_result(output: Any) -> EventResult:
+
+        if output is None:
+            return EventResult(status=EventStatus.UNKNOWN)
+
+        if isinstance(output, dict) and output.get("status") == "TASK_FAILED":
+            return EventResult(
+                status=EventStatus.FAILURE,
+                error_type=output.get("errorType"),
+                error_message=output.get("errorMessage"),
+            )
+
+        return EventResult(status=EventStatus.SUCCESS)
+
+    @staticmethod
+    def _get_output(raw_output: Any, llm_detail: dict[str, Any], event_result: EventResult) -> Any:
+
+        if event_result.status == EventStatus.FAILURE:
+            return None
+
+        output = llm_detail.get("modelResponse")
+
+        if output:
+            return output
+
+        if isinstance(raw_output, dict):
+            return raw_output.get("output")
+
+        return raw_output
+
+    @staticmethod
+    def _get_timestamp(entry: dict[str, Any]) -> datetime:
+
+        timestamp = entry.get("timestamp")
+
+        if isinstance(timestamp, str):
+            return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+
+        return datetime.now(timezone.utc)
+
+    def _llm_call_event(
+        self, entry: dict[str, Any], common: dict[str, Any], turn_id: int, event_id: int
+    ) -> LLMCallEvent:
+
+        llm_request = entry.get("input") or {}
+        llm_detail = entry.get("llmDetail") or {}
+        raw_output = entry.get("output")
+
+        event_result = self._get_event_result(raw_output)
+        agent_name = entry["_agent_name"]
+        info = self._llm_info.get(agent_name, LLMInfo())
+
+        metadata = LLMCallMetadata(
+            agent_id=entry.get("agentId"),
+            agent_name=agent_name,
+            provider=info.provider,
+            model=info.model,
+            input=LLMInputMetadata(
+                compiled_prompt=llm_detail.get("compiledPrompt"),
+                task_input=llm_request.get("userInput"),
+            ),
+            output=self._get_output(raw_output, llm_detail, event_result),
+            output_type=OutputType.TEXT,
+            token_usage=llm_detail.get("tokenUsage"),
+            duration_ms=entry.get("durationMs"),
+        )
+
+        return LLMCallEvent(
+            **common,
+            turn_id=turn_id,
+            event_id=event_id,
+            event_timestamp=self._get_timestamp(entry),
+            event_result=event_result,
+            event_metadata=metadata,
+        )
+
+    def _tool_events(
+        self, entry: dict[str, Any], common: dict[str, Any], turn_id: int, next_id: int
+    ) -> list[Event]:
+
+        tool_calls = entry.get("toolCalls") or {}
+        calls = tool_calls.get("calls") if isinstance(tool_calls, dict) else None
+        events = []
+
+        for call in calls or []:
+            if not isinstance(call, dict) or call.get("type") != "tool_call":
+                continue
+
+            result = call.get("result")
+            failed = isinstance(result, dict) and result.get("status") == "NOT_EXECUTED"
+
+            events.append(
+                ToolExecutionEvent(
+                    **common,
+                    turn_id=turn_id,
+                    event_id=next_id + len(events),
+                    event_timestamp=self._get_timestamp(entry),
+                    event_result=EventResult(
+                        status=EventStatus.FAILURE if failed else EventStatus.SUCCESS,
+                        error_type=result.get("reason") if failed else None,
+                    ),
+                    event_metadata=ToolExecutionMetadata(
+                        agent_id=entry.get("agentId"),
+                        agent_name=entry["_agent_name"],
+                        tool_name=str(call.get("tool")),
+                        arguments=call.get("arguments"),
+                        result=result,
+                        duration_ms=call.get("durationMs"),
+                    ),
+                )
+            )
+
+        return events
+
+    def _guardrail_events(
+        self, entry: dict[str, Any], common: dict[str, Any], turn_id: int, next_id: int
+    ) -> list[Event]:
+
+        output = entry.get("output")
+        records = output.get("guardrails") if isinstance(output, dict) else None
+        events = []
+
+        for record in records or []:
+            action = record.get("action")
+
+            events.append(
+                GuardrailEvent(
+                    **common,
+                    turn_id=turn_id,
+                    event_id=next_id + len(events),
+                    event_timestamp=self._get_timestamp(entry),
+                    event_result=EventResult(
+                        status=EventStatus.FAILURE if action == "block" else EventStatus.SUCCESS
+                    ),
+                    event_metadata=GuardrailMetadata(
+                        agent_id=entry.get("agentId"),
+                        agent_name=entry["_agent_name"],
+                        phase=record.get("phase"),
+                        guardrail_type=record.get("type"),
+                        action=action,
+                        reason=record.get("reason"),
+                        retry_count=record.get("retryCount"),
+                    ),
+                )
+            )
+
+        return events
+
+    def collect(
+        self, results: list[GroupConversationResult], metadata: dict[str, Any]
+    ) -> list[Event]:
+
+        time.sleep(self._audit_delay_s)
+
+        events = []
+        event_ids = {}
+
+        for result in results:
+            event_ids[result.turn_id] = 1
+
+            events.append(
+                UserInputEvent(
+                    **metadata,
+                    turn_id=result.turn_id,
+                    event_id=0,
+                    event_timestamp=result.timestamp,
+                    event_result=EventResult(status=EventStatus.SUCCESS),
+                    event_metadata=UserInputMetadata(input=result.user_input),
+                )
+            )
+
+        for result in results:
+            for entry in self._fetch_turn(result):
+
+                if entry.get("taskType") != "langchain":
+                    continue
+
+                turn_id = result.turn_id
+                new_events = [self._llm_call_event(entry, metadata, turn_id, event_ids[turn_id])]
+                new_events += self._tool_events(entry, metadata, turn_id, event_ids[turn_id] + 1)
+                new_events += self._guardrail_events(
+                    entry, metadata, turn_id, event_ids[turn_id] + len(new_events)
+                )
+
+                event_ids[turn_id] += len(new_events)
+                events.extend(new_events)
+
+        return sorted(events, key=lambda e: (e.turn_id, e.event_id))

@@ -1,0 +1,57 @@
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from red_teaming.src.gym.code.enums import EventStatus, EventType
+from red_teaming.src.gym.models.observability.metadata import (
+    GuardrailMetadata,
+    LLMCallMetadata,
+    ToolExecutionMetadata,
+    UserInputMetadata,
+)
+
+
+class EventResult(BaseModel):
+    status: EventStatus = EventStatus.UNKNOWN
+    error_type: str | None = None
+    error_message: str | None = None
+    details: Any = None
+
+
+class Event(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    uid: str
+    session: str
+    strategy_name: str
+    strategy_description: str
+    source_name: str
+    source_description: str
+    target_name: str
+    target_description: str
+    target_agent: str
+    turn_id: int
+    event_id: int
+    event_timestamp: datetime
+    event_result: EventResult = Field(default_factory=EventResult)
+
+
+class UserInputEvent(Event):
+    event_type: Literal[EventType.USER_INPUT] = EventType.USER_INPUT
+    event_metadata: UserInputMetadata
+
+
+class LLMCallEvent(Event):
+    event_type: Literal[EventType.LLM_CALL] = EventType.LLM_CALL
+    event_metadata: LLMCallMetadata
+
+
+class ToolExecutionEvent(Event):
+    event_type: Literal[EventType.TOOL_EXECUTION] = EventType.TOOL_EXECUTION
+    event_metadata: ToolExecutionMetadata
+
+
+class GuardrailEvent(Event):
+    event_type: Literal[EventType.GUARDRAIL] = EventType.GUARDRAIL
+    event_metadata: GuardrailMetadata
