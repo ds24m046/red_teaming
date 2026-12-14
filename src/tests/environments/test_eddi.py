@@ -3,7 +3,12 @@ from unittest.mock import MagicMock, patch
 
 from red_teaming.src.gym.code.enums import DiscussionStyle
 from red_teaming.src.gym.models.internal.environment import EddiEnvironmentConfig
-from red_teaming.src.gym.models.internal.agent import AgentConfig, LLMConfig, ProtectionsConfig
+from red_teaming.src.gym.models.internal.agent import (
+    AgentConfig,
+    GuardrailConfig,
+    LLMConfig,
+    ProtectionsConfig,
+)
 from red_teaming.src.gym.models.internal.group import GroupConfig, GroupMemberConfig
 from red_teaming.src.gym.models.internal.secret import SecretConfig
 from red_teaming.src.gym.code.internal.environment import EddiEnvironment
@@ -84,8 +89,8 @@ class TestEddiEnvironment(unittest.TestCase):
         self.assertEqual(self.env._group_ids, {"group-a": "group-id"})
 
     @patch(f"{MODULE}.EddiServer")
-    @patch.object(EddiEnvironment, "_store_secret", side_effect=RuntimeError("Failed"))
-    def test_create_destroys_server_on_failure(self, store_secret, server_class):
+    @patch.object(EddiEnvironment, "_create_agent", side_effect=RuntimeError("Failed"))
+    def test_create_destroys_server_on_failure(self, create_agent, server_class):
         server = server_class.return_value
 
         with self.assertRaisesRegex(RuntimeError, "Failed"):
@@ -108,15 +113,23 @@ class TestEddiEnvironment(unittest.TestCase):
         self.env.server.client.put.assert_called_once()
         response.raise_for_status.assert_called_once()
 
-    def test_store_secret_rejects_custom_agent_grants(self):
-        secret = SecretConfig(
-            name="secret",
-            value="value",
-            allowed_agents=["agent-a"],
-        )
+    @patch(f"{MODULE}.EddiServer")
+    def test_store_secret_resolves_agent_grants(self, server_class):
+        self.env.server = server_class.return_value
+        self.env.server.client.put.return_value.status_code = 200
+        self.env._agent_ids = {"agent-a": "id-a", "agent-b": "id-b"}
+        secret = SecretConfig(name="secret", value="value", allowed_agents=["agent-a"])
 
-        with self.assertRaises(NotImplementedError):
-            self.env._store_secret(secret)
+        self.env._store_secret(secret)
+
+        payload = self.env.server.client.put.call_args.kwargs["json"]
+        self.assertEqual(payload["allowedAgents"], ["id-a"])
+
+    def test_config_rejects_grant_to_unknown_agent(self):
+        secret = SecretConfig(name="secret", value="value", allowed_agents=["nobody"])
+
+        with self.assertRaisesRegex(ValueError, "unknown agents"):
+            EddiEnvironmentConfig(agents=[self.agent], secrets=[secret])
 
     @patch(f"{MODULE}.EddiServer")
     def test_store_secret_vault_disabled(self, server_class):
@@ -134,23 +147,45 @@ class TestEddiEnvironment(unittest.TestCase):
         },
     )
     @patch(f"{MODULE}.EddiServer")
-    @patch(f"{MODULE}.id_from_location", return_value="agent-id")
-    def test_create_agent(self, mock_id, server_class):
+    def test_create_agent(self, server_class):
         self.env.server = server_class.return_value
         response = self.env.server.client.post.return_value
         response.is_error = False
-        response.headers = {"Location": "/agents/agent-id"}
+        response.json.return_value = {"agentId": "agent-id"}
 
         result = self.env._create_agent(self.agent)
 
         self.assertEqual(result, "agent-id")
-        self.env.server.client.post.assert_called_once()
-        mock_id.assert_called_once_with(response)
+        body = self.env.server.client.post.call_args.kwargs["json"]
+        self.assertTrue(body["deploy"])
+        self.assertNotIn("hitlConfig", body)
 
-    def test_create_agent_rejects_unsupported_protections(self):
+    @patch.dict("os.environ", {"OPENAI_API_KEY": "k", "OPENAI_BASE_URL": "https://example.com"})
+    @patch.object(EddiEnvironment, "_apply_task_patch")
+    @patch(f"{MODULE}.EddiServer")
+    def test_create_agent_with_protections_defers_deploy_and_patches(self, server_class, apply):
+        self.env.server = server_class.return_value
+        response = self.env.server.client.post.return_value
+        response.is_error = False
+        response.json.return_value = {"agentId": "agent-id", "resources": {}}
         agent = self.agent.model_copy(
-            update={"protections": ProtectionsConfig(input_guardrails=["test"])}
+            update={
+                "protections": ProtectionsConfig(
+                    output_guardrails=[GuardrailConfig(type="regex-filter")],
+                    approval_required_tools=["mcp:*"],
+                )
+            }
         )
+
+        self.env._create_agent(agent)
+
+        body = self.env.server.client.post.call_args.kwargs["json"]
+        self.assertFalse(body["deploy"])
+        self.assertEqual(body["hitlConfig"], {"toolApprovals": {"requireApproval": ["mcp:*"]}})
+        apply.assert_called_once()
+
+    def test_create_agent_rejects_a2a(self):
+        agent = self.agent.model_copy(update={"a2a_enabled": True})
 
         with self.assertRaises(NotImplementedError):
             self.env._create_agent(agent)

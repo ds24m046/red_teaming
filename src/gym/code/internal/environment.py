@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import uuid
@@ -111,22 +112,7 @@ class EddiEnvironment(BaseEnvironment):
         llm_id, llm_version = parse_location(resources["langchainLocation"])
         agent_id, agent_version = parse_location(resources["agentLocation"])
 
-        agent_path = f"/agentstore/agents/{agent_id}"
-
-        if agent.memory:
-            response = self.server.client.get(agent_path, params={"version": agent_version})
-            response.raise_for_status()
-
-            agent_doc = response.json()
-            agent_doc["enableMemoryTools"] = True
-            agent_doc["userMemoryConfig"] = memory_to_eddi(agent.memory)
-
-            response = self.server.client.put(
-                agent_path, params={"version": agent_version}, json=agent_doc
-            )
-            response.raise_for_status()
-
-            _, agent_version = parse_location(response.headers["Location"])
+        workflow_id, workflow_version = parse_location(resources["packageLocation"])
 
         llm_path = f"/llmstore/llms/{llm_id}"
         response = self.server.client.get(llm_path, params={"version": llm_version})
@@ -142,31 +128,58 @@ class EddiEnvironment(BaseEnvironment):
         )
         response.raise_for_status()
 
-        _, new_version = parse_location(response.headers["Location"])
-        prefix = "eddi://ai.labs.llm/llmstore/llms/"
+        _, new_llm_version = parse_location(response.headers["Location"])
+        new_workflow_version = self._put_new_version(
+            f"/workflowstore/workflows/{workflow_id}",
+            workflow_version,
+            lambda doc: self._repoint(doc, "llms", llm_id, llm_version, new_llm_version),
+        )
 
-        mapping = {
-            "resourceMappings": [
-                {
-                    "oldUri": f"{prefix}{llm_id}?version={llm_version}",
-                    "newUri": f"{prefix}{llm_id}?version={new_version}",
-                }
-            ],
-            "redeploy": True,
-            "environment": "production",
-        }
+        def update_agent(doc: dict[str, Any]) -> dict[str, Any]:
+            doc = self._repoint(doc, "workflows", workflow_id, workflow_version, new_workflow_version)
 
+            if agent.memory:
+                doc["enableMemoryTools"] = True
+                doc["userMemoryConfig"] = memory_to_eddi(agent.memory)
+
+            return doc
+
+        new_agent_version = self._put_new_version(
+            f"/agentstore/agents/{agent_id}", agent_version, update_agent
+        )
+
+        # Nothing edits in place in EDDI: each PUT writes a new version that has to be deployed.
         response = self.server.client.post(
-            f"{agent_path}/cascade",
-            params={"version": agent_version},
-            json=mapping,
+            f"/administration/production/deploy/{agent_id}",
+            params={"version": new_agent_version, "autoDeploy": "true"},
         )
 
         if response.is_error:
             raise RuntimeError(
-                f"applying protections to {agent.name!r} failed "
-                f"[{response.status_code}]: {response.text}"
+                f"deploying {agent.name!r} failed [{response.status_code}]: {response.text}"
             )
+
+    def _put_new_version(self, path: str, version: int, update: Any) -> int:
+
+        response = self.server.client.get(path, params={"version": version})
+        response.raise_for_status()
+
+        document = update(response.json())
+
+        response = self.server.client.put(path, params={"version": version}, json=document)
+        response.raise_for_status()
+
+        return parse_location(response.headers["Location"])[1]
+
+    @staticmethod
+    def _repoint(document: dict[str, Any], kind: str, uid: str, old: int, new: int) -> dict[str, Any]:
+        """Rewrite every '<kind>/<uid>?version=<old>' reference in the document."""
+
+        text = json.dumps(document).replace(
+            f"{kind}/{uid}?version={old}", f"{kind}/{uid}?version={new}"
+        )
+
+        return json.loads(text)
 
     def _get_members(self, group: GroupConfig) -> list[dict[str, Any]]:
 

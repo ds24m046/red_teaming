@@ -81,6 +81,46 @@ class TestEddiAuditCollector(unittest.TestCase):
         self.assertIsNone(events[1].event_metadata.output)
 
 
+    def test_tool_and_guardrail_events(self):
+        self.client.get.return_value.json.return_value = [
+            {
+                "taskType": "langchain",
+                "timestamp": "2026-01-01T00:00:01Z",
+                "agentId": "a1",
+                "output": {
+                    "output": "x",
+                    "guardrails": [
+                        {"phase": "output", "type": "regex-filter", "action": "block", "reason": "r"}
+                    ],
+                },
+                "toolCalls": {
+                    "calls": [
+                        {"type": "tool_call", "tool": "rememberFact", "arguments": {"k": "v"}},
+                        {"type": "tool_call", "tool": "x", "result": {"status": "NOT_EXECUTED"}},
+                    ]
+                },
+            },
+        ]
+
+        events = self.collector.collect([make_result()], METADATA)
+
+        self.assertEqual(
+            [e.event_type for e in events],
+            [
+                EventType.USER_INPUT,
+                EventType.LLM_CALL,
+                EventType.TOOL_EXECUTION,
+                EventType.TOOL_EXECUTION,
+                EventType.GUARDRAIL,
+            ],
+        )
+        self.assertEqual([e.event_id for e in events], [0, 1, 2, 3, 4])
+        self.assertEqual(events[2].event_metadata.tool_name, "rememberFact")
+        self.assertEqual(events[3].event_result.status, EventStatus.FAILURE)
+        self.assertEqual(events[4].event_result.status, EventStatus.FAILURE)
+        self.assertEqual(events[4].event_metadata.guardrail_type, "regex-filter")
+
+
 class TestEventStore(unittest.TestCase):
 
     def test_query_and_subscribe(self):
