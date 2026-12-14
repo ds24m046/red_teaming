@@ -6,11 +6,9 @@ from red_teaming.src.gym.models.internal.agent import AgentConfig
 from red_teaming.src.gym.models.internal.group import GroupConfig
 from red_teaming.src.gym.models.internal.secret import SecretConfig
 from red_teaming.src.gym.models.internal.server import EddiServerConfig
-from red_teaming.src.gym.code.enums import Profile
 
 
 class EddiEnvironmentConfig(BaseConfig):
-    profile: Profile = Profile.WEAK
     server: EddiServerConfig = Field(default_factory=EddiServerConfig)
     secrets: list[SecretConfig] = Field(default_factory=list)
     agents: list[AgentConfig] = Field(min_length=1)

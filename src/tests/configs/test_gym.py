@@ -13,7 +13,6 @@ class TestGymConfig(unittest.TestCase):
             "name": "EDDI test",
             "description": "Test EDDI environment",
             "config": {
-                "profile": "weak",
                 "server": {
                     "url": "http://localhost:7070",
                     "startup_timeout_s": 120,

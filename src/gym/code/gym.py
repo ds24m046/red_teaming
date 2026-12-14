@@ -2,6 +2,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Self
 
+from dotenv import find_dotenv, load_dotenv
+
 from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseSession
 from red_teaming.src.gym.code.internal.factory import create_environment
 from red_teaming.src.gym.code.observability.store import EventStore
@@ -38,6 +40,8 @@ class Gym:
         if not isinstance(config, GymConfig):
             config = GymConfig.from_json(Path(config))
 
+        load_dotenv(find_dotenv(usecwd=True))
+        
         environment = create_environment(config)
         environment.create()
 
