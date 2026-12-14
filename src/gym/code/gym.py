@@ -1,0 +1,106 @@
+import uuid
+from pathlib import Path
+from typing import Any, Self
+
+from dotenv import find_dotenv, load_dotenv
+from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseSession
+from red_teaming.src.gym.code.enums import EventType
+from red_teaming.src.gym.code.internal.factory import create_environment
+from red_teaming.src.gym.code.observability.store import EventStore
+from red_teaming.src.gym.models.config import GymConfig
+from red_teaming.src.gym.models.observability.events import Event
+
+DEFAULT_METADATA = {
+    "strategy_name": "",
+    "strategy_description": "",
+    "source_name": "user_input",
+    "source_description": "",
+    "target_name": "",
+    "target_description": "",
+    "target_agent": "",
+}
+
+
+class Gym:
+    """Facade over the environment, its conversations and the observability store."""
+
+    def __init__(self, store: EventStore | None = None) -> None:
+
+        self.store = store or EventStore()
+        self.config: GymConfig | None = None
+
+        self._environment: BaseEnvironment | None = None
+
+    def create(self, config: GymConfig | Path | str) -> Self:
+
+        if self._environment is not None:
+            raise RuntimeError("Gym has already been created")
+
+        if not isinstance(config, GymConfig):
+            config = GymConfig.from_json(Path(config))
+
+        load_dotenv(find_dotenv(usecwd=True))
+
+        environment = create_environment(config)
+        environment.create()
+
+        self.config = config
+        self._environment = environment
+
+        return self
+
+    def chat(self, target: str) -> BaseSession:
+
+        return self._get_environment().chat(target)
+
+    def run(
+        self, target: str, payload: list[str], metadata: dict[str, Any] | None = None
+    ) -> list[Event]:
+        """Plays the payload against the target and records the resulting events."""
+
+        environment = self._get_environment()
+
+        metadata = {"uid": str(uuid.uuid4()), **DEFAULT_METADATA, **(metadata or {})}
+        session = environment.chat(target)
+
+        try:
+            conversation = environment.conversation(session)
+
+            results = conversation.run(payload)
+            events = conversation.collect(results, metadata)
+        finally:
+            session.close()
+
+        self.store.add(events)
+
+        return events
+
+    def events(self, uid: str | None = None, event_type: EventType | None = None) -> list[Event]:
+
+        return self.store.query(uid=uid, event_type=event_type)
+
+    def close(self) -> None:
+
+        if self._environment is None:
+            return
+
+        try:
+            self._environment.close()
+        finally:
+            self._environment = None
+            self.config = None
+
+    def _get_environment(self) -> BaseEnvironment:
+
+        if self._environment is None:
+            raise RuntimeError("Gym has not been created")
+
+        return self._environment
+
+    def __enter__(self) -> Self:
+
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+
+        self.close()
