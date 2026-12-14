@@ -1,10 +1,10 @@
 from typing import Any
 
+from red_teaming.src.attacker.llm.config import LLMServerConfig
 from red_teaming.src.attacker.llm.server import LLMServer
 from red_teaming.src.attacker.llm.session import LLMSession
-from red_teaming.src.attacker.llm.config import LLMServerConfig
 from red_teaming.src.attacker.models import Evaluation
-from red_teaming.src.gym.code.enums import EventType, ConversationState
+from red_teaming.src.gym.code.enums import ConversationState, EventType
 from red_teaming.src.gym.models.lifecycle.chat import ChatRequest
 from red_teaming.src.gym.models.observability.events import Event
 

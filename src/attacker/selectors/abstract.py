@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any
 
 from red_teaming.src.attacker.abstract import BaseSelector
 from red_teaming.src.attacker.models import Action, AttackScenario, Evaluation
@@ -72,5 +72,5 @@ class AbstractSelector(BaseSelector):
         
         return stats
     
-    def select(self, context: Optional[dict] = None) -> AttackScenario:
+    def select(self, context: dict | None = None) -> AttackScenario:
         raise NotImplementedError("Subclasses must implement the select method.")

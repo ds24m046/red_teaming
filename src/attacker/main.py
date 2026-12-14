@@ -1,9 +1,10 @@
+import json
+import logging
 import os
 import sys
-import json
-import tqdm
-import logging
 from pathlib import Path
+
+import tqdm
 from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
@@ -13,14 +14,14 @@ if not is_loaded:
     logger.error("Failed to load .env file")
     sys.exit(1)
 
-from red_teaming.src.gym.code.gym import Gym
 from red_teaming.src.attacker.abstract import BaseSelector
-from red_teaming.src.attacker.generators.llm import PayloadGenerator
 from red_teaming.src.attacker.evaluators.llm import ScenarioEvaluator
-from red_teaming.src.attacker.models import AttackScenario, Evaluation
-from red_teaming.src.gym.models.observability.events import Event
+from red_teaming.src.attacker.generators.llm import PayloadGenerator
 from red_teaming.src.attacker.llm.config import LLMServerConfig
+from red_teaming.src.attacker.models import AttackScenario, Evaluation
 from red_teaming.src.attacker.selectors.utils import create_selector
+from red_teaming.src.gym.code.gym import Gym
+from red_teaming.src.gym.models.observability.events import Event
 
 
 def execute(
@@ -53,8 +54,8 @@ def execute(
         events = gym.run(target, scenario.payload, scenario.model_dump(exclude={"payload"}))
         evaluation = evaluator.evaluate(events)
     
-    except Exception:
-        pass
+    except Exception:  # one failed attack must not abort the run
+        logger.exception("Attack execution failed")
     
     return scenario, evaluation, events
 

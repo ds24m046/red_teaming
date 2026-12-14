@@ -1,7 +1,6 @@
 from typing import Any
 
 from pydantic import BaseModel
-
 from red_teaming.src.gym.code.enums import OutputType
 
 

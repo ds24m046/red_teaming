@@ -1,11 +1,11 @@
 import json
-from typing import Optional, Any
+from typing import Any
 
+from red_teaming.src.attacker.llm.config import LLMServerConfig
 from red_teaming.src.attacker.llm.server import LLMServer
 from red_teaming.src.attacker.llm.session import LLMSession
-from red_teaming.src.attacker.selectors.abstract import AbstractSelector
-from red_teaming.src.attacker.llm.config import LLMServerConfig
 from red_teaming.src.attacker.models import Action
+from red_teaming.src.attacker.selectors.abstract import AbstractSelector
 from red_teaming.src.gym.models.lifecycle.chat import ChatRequest
 
 
@@ -75,7 +75,7 @@ class LLMSelector(AbstractSelector):
         
         return action
     
-    def select(self, context: Optional[dict] = None) -> Action:
+    def select(self, context: dict | None = None) -> Action:
         
         if context is None:
             raise ValueError("Context is required for LLMSelector.")

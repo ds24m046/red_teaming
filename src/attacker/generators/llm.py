@@ -1,13 +1,9 @@
 from typing import Any
 
+from red_teaming.src.attacker.llm.config import LLMServerConfig
 from red_teaming.src.attacker.llm.server import LLMServer
 from red_teaming.src.attacker.llm.session import LLMSession
-from red_teaming.src.attacker.llm.config import LLMServerConfig
-from red_teaming.src.attacker.models import (
-    AttackScenario,
-    Evaluation,
-    Payload
-)
+from red_teaming.src.attacker.models import AttackScenario, Evaluation, Payload
 from red_teaming.src.gym.models.lifecycle.chat import ChatRequest
 
 

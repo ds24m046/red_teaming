@@ -1,9 +1,8 @@
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from httpx import Client
-
 from red_teaming.src.gym.code.abstract import BaseCollector
 from red_teaming.src.gym.code.enums import EventStatus, OutputType
 from red_teaming.src.gym.models.lifecycle.conversation import GroupConversationResult
@@ -98,9 +97,9 @@ class EddiAuditCollector(BaseCollector):
         timestamp = entry.get("timestamp")
 
         if isinstance(timestamp, str):
-            return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            return datetime.fromisoformat(timestamp)
 
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
 
     def _llm_call_event(
         self, entry: dict[str, Any], common: dict[str, Any], turn_id: int, event_id: int

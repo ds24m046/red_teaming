@@ -1,8 +1,8 @@
 import os
 
 from openai import AzureOpenAI
-from red_teaming.src.gym.code.abstract import BaseServer
 from red_teaming.src.attacker.llm.config import LLMServerConfig
+from red_teaming.src.gym.code.abstract import BaseServer
 
 
 class LLMServer(BaseServer):

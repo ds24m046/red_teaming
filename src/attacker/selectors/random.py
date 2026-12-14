@@ -1,5 +1,5 @@
 import random
-from typing import Any, Optional
+from typing import Any
 
 from red_teaming.src.attacker.models import Action
 from red_teaming.src.attacker.selectors.abstract import AbstractSelector
@@ -14,7 +14,7 @@ class RandomSelector(AbstractSelector):
         self.seed = seed
         self.rng = random.Random(seed)
 
-    def select(self, context: Optional[dict] = None) -> Action:
+    def select(self, context: dict | None = None) -> Action:
         
         strategy, target = self.rng.choice(self.actions)
         agent = self.rng.choice(self.agents)

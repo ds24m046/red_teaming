@@ -277,7 +277,7 @@ class EddiEnvironment(BaseEnvironment):
             raise RuntimeError("Environment has not been created")
 
         if not isinstance(session, GroupSession):
-            raise ValueError(f"Unsupported session type: {type(session)}")
+            raise TypeError(f"Unsupported session type: {type(session)}")
 
         llm_info = {}
         for group in self.config.groups:

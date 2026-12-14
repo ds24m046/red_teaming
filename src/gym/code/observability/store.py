@@ -1,6 +1,6 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from red_teaming.src.gym.code.enums import EventType
 from red_teaming.src.gym.models.observability.events import Event
@@ -52,5 +52,4 @@ class EventStore:
         path.parent.mkdir(parents=True, exist_ok=True)
 
         with open(path, "w", encoding="utf-8") as f:
-            for event in self._events:
-                f.write(json.dumps(event.model_dump(mode="json")) + "\n")
+            f.writelines(json.dumps(event.model_dump(mode="json")) + "\n" for event in self._events)

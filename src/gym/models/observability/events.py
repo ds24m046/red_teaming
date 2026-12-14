@@ -2,7 +2,6 @@ from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
 from red_teaming.src.gym.code.enums import EventStatus, EventType
 from red_teaming.src.gym.models.observability.metadata import (
     GuardrailMetadata,

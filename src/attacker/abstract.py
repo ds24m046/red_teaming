@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, Optional
+from typing import Any
 
 from red_teaming.src.attacker.models import AttackScenario, Evaluation
 
@@ -11,5 +11,5 @@ class BaseSelector(ABC):
         pass
 
     @abstractmethod
-    def select(self, context: Optional[dict] = None) -> AttackScenario:
+    def select(self, context: dict | None = None) -> AttackScenario:
         pass

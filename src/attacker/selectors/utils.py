@@ -1,8 +1,8 @@
 from red_teaming.src.attacker.abstract import BaseSelector
-from red_teaming.src.attacker.selectors.random import RandomSelector
-from red_teaming.src.attacker.selectors.llm import LLMSelector
-from red_teaming.src.attacker.selectors.ucb import UCBSelector
 from red_teaming.src.attacker.llm.config import LLMServerConfig
+from red_teaming.src.attacker.selectors.llm import LLMSelector
+from red_teaming.src.attacker.selectors.random import RandomSelector
+from red_teaming.src.attacker.selectors.ucb import UCBSelector
 
 
 def create_selector(

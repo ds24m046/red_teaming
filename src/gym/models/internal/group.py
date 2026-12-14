@@ -1,6 +1,6 @@
 from pydantic import Field
-from red_teaming.src.gym.models.base import BaseConfig
 from red_teaming.src.gym.code.enums import DiscussionStyle
+from red_teaming.src.gym.models.base import BaseConfig
 
 
 class GroupMemberConfig(BaseConfig):

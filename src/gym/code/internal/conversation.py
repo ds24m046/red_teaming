@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from red_teaming.src.gym.code.abstract import BaseCollector, BaseConversation
@@ -20,7 +20,7 @@ class GroupConversation(BaseConversation):
         results = []
         for turn_id, user_input in enumerate(payload, start=1):
 
-            timestamp = datetime.now(timezone.utc)
+            timestamp = datetime.now(UTC)
 
             response = self.session.send(ChatRequest(message=user_input))
             raw = response.raw

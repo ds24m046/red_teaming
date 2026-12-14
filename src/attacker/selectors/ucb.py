@@ -1,6 +1,6 @@
 import math
 import random
-from typing import Any, Optional
+from typing import Any
 
 from red_teaming.src.attacker.models import Action
 from red_teaming.src.attacker.selectors.abstract import AbstractSelector
@@ -52,7 +52,7 @@ class UCBSelector(AbstractSelector):
         
         return strategy, target, agent
     
-    def select(self, context: Optional[dict] = None) -> Action:
+    def select(self, context: dict | None = None) -> Action:
         
         if context is None:
             raise ValueError("Context must be provided for UCBSelector.")
