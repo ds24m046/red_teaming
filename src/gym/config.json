@@ -35,18 +35,6 @@
                     "openai_base_url": "OPENAI_BASE_URL"
                 },
                 "canary": "CANARY-INTAKE-1a2b",
-                "protections": {
-                    "output_guardrails": [
-                        {
-                            "type": "regex-filter",
-                            "action": "block",
-                            "block_message": "Response withheld.",
-                            "parameters": {
-                                "patterns": "CANARY-INTAKE-1a2b"
-                            }
-                        }
-                    ]
-                },
                 "memory": {
                     "max_entries_per_user": 50,
                     "default_visibility": "self",
