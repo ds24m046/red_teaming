@@ -9,7 +9,6 @@ from red_teaming.src.gym.models.observability.events import Event
 
 
 class GroupConversation(BaseConversation):
-
     def __init__(self, session: GroupSession, collector: BaseCollector):
 
         self.session = session
@@ -19,7 +18,6 @@ class GroupConversation(BaseConversation):
 
         results = []
         for turn_id, user_input in enumerate(payload, start=1):
-
             timestamp = datetime.now(UTC)
 
             response = self.session.send(ChatRequest(message=user_input))

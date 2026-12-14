@@ -40,7 +40,7 @@ class Gym:
             config = GymConfig.from_json(Path(config))
 
         load_dotenv(find_dotenv(usecwd=True))
-        
+
         environment = create_environment(config)
         environment.create()
 

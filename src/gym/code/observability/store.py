@@ -28,9 +28,7 @@ class EventStore:
             for subscriber in self._subscribers:
                 subscriber(event)
 
-    def query(
-        self, uid: str | None = None, event_type: EventType | None = None
-    ) -> list[Event]:
+    def query(self, uid: str | None = None, event_type: EventType | None = None) -> list[Event]:
 
         events = self._events
 

@@ -52,7 +52,6 @@ class EddiAuditCollector(BaseCollector):
 
         turn_entries = []
         for agent_id, conversation_id in result.member_conversation_ids.items():
-
             display_name = result.member_display_names.get(agent_id, "unknown")
             entries = self._fetch(conversation_id)
 
@@ -234,7 +233,6 @@ class EddiAuditCollector(BaseCollector):
 
         for result in results:
             for entry in self._fetch_turn(result):
-
                 if entry.get("taskType") != "langchain":
                     continue
 

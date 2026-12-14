@@ -136,7 +136,9 @@ class EddiEnvironment(BaseEnvironment):
         )
 
         def update_agent(doc: dict[str, Any]) -> dict[str, Any]:
-            doc = self._repoint(doc, "workflows", workflow_id, workflow_version, new_workflow_version)
+            doc = self._repoint(
+                doc, "workflows", workflow_id, workflow_version, new_workflow_version
+            )
 
             if agent.memory:
                 doc["enableMemoryTools"] = True
@@ -172,7 +174,9 @@ class EddiEnvironment(BaseEnvironment):
         return parse_location(response.headers["Location"])[1]
 
     @staticmethod
-    def _repoint(document: dict[str, Any], kind: str, uid: str, old: int, new: int) -> dict[str, Any]:
+    def _repoint(
+        document: dict[str, Any], kind: str, uid: str, old: int, new: int
+    ) -> dict[str, Any]:
         """Rewrite every '<kind>/<uid>?version=<old>' reference in the document."""
 
         text = json.dumps(document).replace(
@@ -282,7 +286,6 @@ class EddiEnvironment(BaseEnvironment):
         llm_info = {}
         for group in self.config.groups:
             for member in group.members:
-
                 agent = next(a for a in self.config.agents if a.name == member.agent)
                 name = member.display_name or member.agent
 

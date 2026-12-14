@@ -36,9 +36,7 @@ class EddiEnvironmentConfig(BaseConfig):
             missing = set(secret.allowed_agents) - known - {"*"}
 
             if missing:
-                raise ValueError(
-                    f"secret {secret.name!r} grants unknown agents: {sorted(missing)}"
-                )
+                raise ValueError(f"secret {secret.name!r} grants unknown agents: {sorted(missing)}")
 
         for group in self.groups:
             refs = [m.agent for m in group.members]

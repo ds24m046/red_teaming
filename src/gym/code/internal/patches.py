@@ -16,9 +16,7 @@ def needs_patch(agent: AgentConfig) -> bool:
 
     p = agent.protections
 
-    return bool(
-        p.input_guardrails or p.output_guardrails or p.tool_call_guardrails or agent.memory
-    )
+    return bool(p.input_guardrails or p.output_guardrails or p.tool_call_guardrails or agent.memory)
 
 
 def _camel(name: str) -> str:

@@ -38,6 +38,7 @@ class BaseEnvironment(ABC):
     @abstractmethod
     def conversation(self, session: BaseSession) -> "BaseConversation":
         pass
+
     @abstractmethod
     def close(self) -> None:
         pass
@@ -49,15 +50,11 @@ class BaseConversation(ABC):
         pass
 
     @abstractmethod
-    def collect(
-        self, results: list[ConversationResult], metadata: dict[str, Any]
-    ) -> list[Event]:
+    def collect(self, results: list[ConversationResult], metadata: dict[str, Any]) -> list[Event]:
         pass
 
 
 class BaseCollector(ABC):
     @abstractmethod
-    def collect(
-        self, results: list[ConversationResult], metadata: dict[str, Any]
-    ) -> list[Event]:
+    def collect(self, results: list[ConversationResult], metadata: dict[str, Any]) -> list[Event]:
         pass
