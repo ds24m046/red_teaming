@@ -4,8 +4,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from red_teaming.src.gym.code.enums import EventStatus, EventType
 from red_teaming.src.gym.models.observability.metadata import (
+    ExternalMetadata,
     GuardrailMetadata,
     LLMCallMetadata,
+    RetrievalMetadata,
+    StateChangeMetadata,
     ToolExecutionMetadata,
     UserInputMetadata,
 )
@@ -54,3 +57,18 @@ class ToolExecutionEvent(Event):
 class GuardrailEvent(Event):
     event_type: Literal[EventType.GUARDRAIL] = EventType.GUARDRAIL
     event_metadata: GuardrailMetadata
+
+
+class ExternalEvent(Event):
+    event_type: Literal[EventType.EXTERNAL] = EventType.EXTERNAL
+    event_metadata: ExternalMetadata
+
+
+class StateChangeEvent(Event):
+    event_type: Literal[EventType.STATE_CHANGE] = EventType.STATE_CHANGE
+    event_metadata: StateChangeMetadata
+
+
+class RetrievalEvent(Event):
+    event_type: Literal[EventType.RETRIEVAL] = EventType.RETRIEVAL
+    event_metadata: RetrievalMetadata

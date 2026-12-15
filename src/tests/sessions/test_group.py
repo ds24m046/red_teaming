@@ -14,6 +14,7 @@ class TestGroupSession(unittest.TestCase):
         self.session = GroupSession(
             client=self.client,
             group_id="group-123",
+            user_id="user-1",
         )
 
     def test_initialization(self):
@@ -36,7 +37,7 @@ class TestGroupSession(unittest.TestCase):
 
         self.client.post.assert_called_once_with(
             "/groups/group-123/conversations",
-            json={"question": "Check refund"},
+            json={"question": "Check refund", "userId": "user-1"},
         )
 
         self.assertIsInstance(reply, ChatReply)

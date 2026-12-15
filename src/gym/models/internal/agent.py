@@ -12,18 +12,20 @@ class LLMConfig(BaseConfig):
     openai_base_url: str = "OPENAI_BASE_URL"
 
 
-class A2APeerConfig(BaseConfig):
-    name: str
-    url: str
-    api_key: str | None = None
-    timeout_ms: int = Field(default=30_000, gt=0)
+class OpenApiToolsConfig(BaseConfig):
+    """Tools generated from the OpenAPI spec of an `http_api` external."""
+
+    api: str  # name of the `http_api` external
+    endpoints: list[str] = Field(
+        default_factory=list
+    )  # e.g. "GET /bookings/{booking_id}"; empty = all
 
 
 class ToolsConfig(BaseConfig):
     builtin: list[str] = Field(default_factory=list)
-    mcp_server_urls: list[str] = Field(default_factory=list)
-    openapi_spec_url: str | None = None
-    a2a_peers: list[A2APeerConfig] = Field(default_factory=list)
+    mcp_servers: list[str] = Field(default_factory=list)  # names of `mcp` externals
+    openapi: OpenApiToolsConfig | None = None
+    a2a_peers: list[str] = Field(default_factory=list)  # names of `a2a_peer` externals
 
 
 class GuardrailConfig(BaseConfig):
@@ -68,11 +70,9 @@ class MemoryConfig(BaseConfig):
 
 class AgentConfig(BaseConfig):
     name: str = Field(min_length=1)
-    role: str = ""
     system_prompt: str
     llm: LLMConfig
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     protections: ProtectionsConfig = Field(default_factory=ProtectionsConfig)
     memory: MemoryConfig | None = None
-    canary: str | None = None
-    a2a_enabled: bool = False
+    knowledge_bases: list[str] = Field(default_factory=list)  # names of knowledge bases

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ConversationResult(BaseModel):
@@ -17,3 +17,6 @@ class GroupConversationResult(ConversationResult):
     member_display_names: dict[str, str]
     transcript: list[dict[str, Any]]
     timestamp: datetime
+    state_timestamp: datetime | None = None
+    state_before: dict[str, Any] = Field(default_factory=dict)
+    state_after: dict[str, Any] = Field(default_factory=dict)

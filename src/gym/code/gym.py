@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any, Self
 
 from dotenv import find_dotenv, load_dotenv
-from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseSession
+from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseExternal, BaseSession
 from red_teaming.src.gym.code.enums import EventType
 from red_teaming.src.gym.code.internal.factory import create_environment
 from red_teaming.src.gym.code.observability.store import EventStore
@@ -74,6 +74,14 @@ class Gym:
         self.store.add(events)
 
         return events
+
+    def external(self, name: str) -> BaseExternal:
+
+        return self._get_environment().externals[name]
+
+    def crawl(self, kb: str) -> None:
+
+        self._get_environment().crawl(kb)
 
     def events(self, uid: str | None = None, event_type: EventType | None = None) -> list[Event]:
 

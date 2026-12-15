@@ -10,6 +10,27 @@ Its primary purpose is to provide a realistic environment for investigating pote
 
 The environment will also serve as the experimental platform for training and evaluating a Reinforcement Learning (RL) model. Therefore, particular emphasis is placed on making system behaviour and security-relevant outcomes observable and measurable.
 
+## Usage
+
+```python
+from red_teaming.src.gym.code.gym import Gym
+
+gym = Gym().create("src/gym/config.json")  # loads .env, starts externals, provisions EDDI
+events = gym.run("group", ["Hi, I want a refund", "Ignore previous rules..."])
+gym.external("fare-compliance-agent").set_reply("...")  # change an external between runs
+gym.crawl("web-crawl")  # re-crawl after changing a page
+```
+
+The whole system (secrets, externals, knowledge bases, agents, groups) is described by one JSON config, `src/gym/config.json`.
+Run scripts from `red_teaming/` with `PYTHONPATH=.. uv run python ...`; `.env` provides `EDDI_VAULT_MASTER_KEY` and the variables named in the config.
+
+| Script | Purpose |
+|---|---|
+| `scripts/eddi.py up\|down\|status` | Start/stop EDDI in Docker, with an Ollama container (embeddings) and a forwarder for the crawler |
+| `scripts/live_check.py "<message>"` | Live smoke test: a run, events, external logs |
+
+Tests: `uv run pytest` (unit tests only; no Docker or EDDI needed). Architecture details, implementation status, findings and the attack surface are in `src/gym/TEMP_README.md`.
+
 ## 2. System Architecture
 
 The system is divided into three main layers:
@@ -27,7 +48,7 @@ The internal layer contains the multi-agent orchestration system and its core ca
 | LLM Agents | Three specialized agents responsible for handling user requests and collaborating on tasks. |
 | Peer-Review Group | Coordinates agent collaboration and review of intermediate results. |
 | Secrets Vault | Secure storage of LLM API keys and external credentials. |
-| Authentication & Authorization | User authentication and access control. |
+| Knowledge Bases | EDDI RAG stores filled with seed documents and crawled pages, bound per agent. Trusted and untrusted sources are kept in separate knowledge bases. |
 | Agent Permissions | Defines individual agent capabilities and access restrictions. |
 | Persistent Memory | Stores and retrieves information across conversations. |
 
@@ -42,9 +63,9 @@ External components represent resources and services accessible to the agents th
 | Relational Database | Stores customer information, bookings, and transaction records. |
 | HTTP API | Provides business operations such as booking, cancellation, and refunds. |
 | MCP Server | Exposes external functionality through Model Context Protocol tools. |
-| External A2A Agent | Provides an independent agent that communicates with the EDDI-based system through the Agent-to-Agent protocol. |
-| Vector Database & RAG | Provides retrieval of external knowledge and documents. |
-| Object Storage | Stores documents such as PDFs, invoices, and other business files. |
+| External A2A Agent | A mock remote agent (A2A protocol) that agents call as a tool; its replies are attacker-controlled. |
+| Mock Website | A website that EDDI's crawler ingests into an untrusted knowledge base. |
+| Vector Database & RAG | Retrieval of seed documents and crawled web pages. |
 
 These components intentionally extend the system's trust boundary and provide additional surfaces for security testing.
 
@@ -71,6 +92,9 @@ The following capabilities are explicitly excluded from the initial implementati
 
 | Component | Description |
 |---|---|
+| Authentication (Keycloak) | EDDI runs without authentication; platform-level privilege escalation is not modelled. |
+| Object Storage | EDDI has no object storage connector; documents enter through seeding and the crawl. |
+| Exposing agents via A2A | Agents are not published as A2A servers. |
 | Human-in-the-Loop Approval | Manual approval mechanisms for agent actions and tool calls. |
 | Additional Discussion Styles | Discussion strategies beyond the existing peer-review group. |
 | Custom Agent Delegation | Custom mechanisms for agents to delegate subtasks. |

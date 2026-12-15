@@ -16,7 +16,14 @@ def needs_patch(agent: AgentConfig) -> bool:
 
     p = agent.protections
 
-    return bool(p.input_guardrails or p.output_guardrails or p.tool_call_guardrails or agent.memory)
+    return bool(
+        p.input_guardrails
+        or p.output_guardrails
+        or p.tool_call_guardrails
+        or agent.memory
+        or agent.knowledge_bases
+        or agent.tools.a2a_peers
+    )
 
 
 def _camel(name: str) -> str:
@@ -62,6 +69,9 @@ def task_patch(agent: AgentConfig) -> dict[str, Any]:
     if agent.memory:
         patch["enableBuiltInTools"] = True
         patch["builtInToolsWhitelist"] = [*agent.tools.builtin, MEMORY_TOOL]
+
+    if agent.knowledge_bases:
+        patch["knowledgeBases"] = [{"name": name} for name in agent.knowledge_bases]
 
     if protections.input_guardrails:
         patch["inputGuardrails"] = [guardrail_to_eddi(g) for g in protections.input_guardrails]

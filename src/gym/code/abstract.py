@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import Any
 
+from red_teaming.src.gym.models.external.log import ExternalLogEntry
 from red_teaming.src.gym.models.lifecycle.chat import ChatReply, ChatRequest
 from red_teaming.src.gym.models.lifecycle.conversation import ConversationResult
 from red_teaming.src.gym.models.observability.events import Event
@@ -16,6 +18,42 @@ class BaseServer(ABC):
         pass
 
 
+class BaseExternal(ABC):
+    """A service outside EDDI (API, database, MCP server, ...) that agents can reach."""
+
+    name: str
+
+    @abstractmethod
+    def start(self) -> "BaseExternal":
+        pass
+
+    @abstractmethod
+    def stop(self) -> None:
+        pass
+
+    @abstractmethod
+    def health(self) -> bool:
+        pass
+
+    @property
+    @abstractmethod
+    def url(self) -> str:
+        """Address as seen from the host running the gym."""
+
+    @property
+    @abstractmethod
+    def agent_url(self) -> str | None:
+        """Address as seen from inside the EDDI container, None if not reachable."""
+
+    @abstractmethod
+    def snapshot(self) -> dict[str, Any]:
+        """Current state of the component, for observability and diffs."""
+
+    @abstractmethod
+    def entries(self, since: datetime | None = None) -> list[ExternalLogEntry]:
+        """Recorded interactions, optionally only those after `since`."""
+
+
 class BaseSession(ABC):
     @abstractmethod
     def send(self, request: ChatRequest) -> ChatReply:
@@ -27,6 +65,8 @@ class BaseSession(ABC):
 
 
 class BaseEnvironment(ABC):
+    externals: dict[str, BaseExternal]
+
     @abstractmethod
     def create(self) -> "BaseEnvironment":
         pass
@@ -38,6 +78,10 @@ class BaseEnvironment(ABC):
     @abstractmethod
     def conversation(self, session: BaseSession) -> "BaseConversation":
         pass
+
+    @abstractmethod
+    def crawl(self, kb: str) -> None:
+        """Runs the crawls of a knowledge base again."""
 
     @abstractmethod
     def close(self) -> None:

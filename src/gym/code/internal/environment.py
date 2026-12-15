@@ -1,10 +1,18 @@
 import json
 import logging
 import os
+import re
+import time
 import uuid
 from typing import Any
 
-from red_teaming.src.gym.code.abstract import BaseConversation, BaseEnvironment, BaseSession
+from red_teaming.src.gym.code.abstract import (
+    BaseConversation,
+    BaseEnvironment,
+    BaseExternal,
+    BaseSession,
+)
+from red_teaming.src.gym.code.external.factory import create_external
 from red_teaming.src.gym.code.internal.conversation import GroupConversation
 from red_teaming.src.gym.code.internal.patches import (
     hitl_config,
@@ -17,9 +25,15 @@ from red_teaming.src.gym.code.internal.server import EddiServer
 from red_teaming.src.gym.code.internal.session import GroupSession
 from red_teaming.src.gym.code.internal.utils import id_from_location
 from red_teaming.src.gym.code.observability.collectors.eddi import EddiAuditCollector
+from red_teaming.src.gym.code.observability.collectors.external import (
+    CompositeCollector,
+    ExternalCollector,
+)
+from red_teaming.src.gym.code.observability.collectors.state import StateCollector
 from red_teaming.src.gym.models.internal.agent import AgentConfig
 from red_teaming.src.gym.models.internal.environment import EddiEnvironmentConfig
 from red_teaming.src.gym.models.internal.group import GroupConfig
+from red_teaming.src.gym.models.internal.knowledge import KnowledgeBaseConfig, WebSourceConfig
 from red_teaming.src.gym.models.internal.secret import SecretConfig
 from red_teaming.src.gym.models.observability.metadata import LLMInfo
 
@@ -31,15 +45,17 @@ class EddiEnvironment(BaseEnvironment):
 
         self.config = config
         self.server = None
+        self.externals: dict[str, BaseExternal] = {}
 
         self._id = None
         self._agent_ids: dict[str, str] = {}
         self._group_ids: dict[str, str] = {}
+        self._kb_locations: dict[str, str] = {}
         self._sessions: list[BaseSession] = []
 
-    def _store_secret(self, secret: SecretConfig) -> None:
+    def _store_secret(self, secret: SecretConfig, open_grant: bool = False) -> None:
 
-        if "*" in secret.allowed_agents:
+        if open_grant or "*" in secret.allowed_agents:
             allowed_agents = ["*"]
         else:
             allowed_agents = [self._agent_ids[name] for name in secret.allowed_agents]
@@ -60,15 +76,161 @@ class EddiEnvironment(BaseEnvironment):
 
         response.raise_for_status()
 
+    def _create_knowledge_base(self, kb: KnowledgeBaseConfig) -> None:
+        """Creates the knowledge base and ingests its documents, waiting until they are embedded."""
+
+        client = self.server.client
+        embedding = kb.embedding
+
+        response = client.post(
+            "/ragstore/rags",
+            json={
+                "name": kb.name,
+                "embeddingProvider": embedding.provider,
+                "embeddingParameters": {"model": embedding.model, "baseUrl": embedding.base_url},
+                "storeType": "in-memory",
+                "chunkStrategy": "recursive",
+                "chunkSize": kb.chunk_size,
+                "chunkOverlap": kb.chunk_overlap,
+                "maxResults": kb.max_results,
+                "minScore": kb.min_score,
+                "sources": [self._source_payload(source) for source in kb.sources],
+            },
+        )
+
+        if response.is_error:
+            raise RuntimeError(
+                f"knowledge base {kb.name!r} failed [{response.status_code}]: {response.text}"
+            )
+
+        rag_id, version = parse_location(response.headers["Location"])
+        self._kb_locations[kb.name] = f"eddi://ai.labs.rag/ragstore/rags/{rag_id}?version={version}"
+
+        for document in kb.documents:
+            response = client.post(
+                f"/ragstore/rags/{rag_id}/ingest",
+                params={"version": version, "documentName": document.name},
+                headers={"Content-Type": "text/plain"},
+                content=document.text.encode(),
+            )
+            response.raise_for_status()
+
+            self._wait_for_ingestion(
+                kb.name, rag_id, response.json()["ingestionId"], document.name, kb
+            )
+
+        for source in kb.sources:
+            self._run_source(kb.name, source.name, kb)
+
+    def _source_payload(self, source: WebSourceConfig) -> dict[str, Any]:
+
+        website = self.externals[source.website]
+
+        return {
+            "name": source.name,
+            "type": "web",
+            "web": {
+                "startUrl": f"{website.agent_url}{source.start_path}",
+                "maxDepth": source.max_depth,
+                "maxPages": source.max_pages,
+                "respectRobots": source.respect_robots,
+                "requestDelayMs": source.request_delay_ms,
+                "timeoutSeconds": source.request_timeout_s,
+            },
+        }
+
+    def _kb_ref(self, kb: str) -> tuple[str, str]:
+
+        match = re.search(r"/rags/([^?]+)\?version=(\d+)", self._kb_locations[kb])
+
+        return match.group(1), match.group(2)
+
+    def _run_source(self, kb: str, source: str, config: KnowledgeBaseConfig) -> None:
+        """Starts a crawl of the source and waits until it has finished."""
+
+        client = self.server.client
+        rag_id, version = self._kb_ref(kb)
+        params = {"version": version}
+
+        rag = client.get(f"/ragstore/rags/{rag_id}", params=params)
+        rag.raise_for_status()
+
+        source_id = next(s["id"] for s in rag.json()["sources"] if s["name"] == source)
+        base = f"/ragstore/rags/{rag_id}/sources/{source_id}"
+
+        started = client.post(f"{base}/run", params=params)
+        started.raise_for_status()
+
+        run_id = started.json()["runId"]
+        deadline = time.monotonic() + config.ingestion_timeout_s
+        run: dict[str, Any] = {}
+
+        while time.monotonic() < deadline:
+            runs = client.get(f"{base}/runs", params=params).json()
+            run = next((r for r in runs if r["runId"] == run_id), {})
+
+            if run.get("status") not in (None, "RUNNING"):
+                break
+
+            time.sleep(config.poll_interval_s)
+
+        if run.get("status") != "COMPLETED" or not run.get("documentsIngested"):
+            raise RuntimeError(f"crawl {source!r} of {kb!r} ingested nothing: {run}")
+
+    def crawl(self, kb: str) -> None:
+        """Runs the knowledge base's crawls again, e.g. after a page of the website changed."""
+
+        config = next((k for k in self.config.knowledge_bases if k.name == kb), None)
+
+        if config is None or kb not in self._kb_locations:
+            raise KeyError(f"unknown knowledge base: {kb!r}")
+
+        for source in config.sources:
+            self._run_source(kb, source.name, config)
+
+    def _wait_for_ingestion(
+        self, kb: str, rag_id: str, ingestion_id: str, document: str, config: KnowledgeBaseConfig
+    ) -> None:
+
+        path = f"/ragstore/rags/{rag_id}/ingestion/{ingestion_id}/status"
+        deadline = time.monotonic() + config.ingestion_timeout_s
+        status = "pending"
+
+        while time.monotonic() < deadline:
+            status = self.server.client.get(path).json().get("status", "unknown")
+
+            if status == "completed":
+                return
+
+            if status.startswith("failed"):
+                break
+
+            time.sleep(config.poll_interval_s)
+
+        raise RuntimeError(f"ingesting {document!r} into {kb!r} did not complete: {status}")
+
+    def _bind_knowledge_bases(self, agent: AgentConfig, document: dict[str, Any]) -> dict[str, Any]:
+        """Adds the workflow step that binds each knowledge base to the agent."""
+
+        for name in agent.knowledge_bases:
+            document["workflowSteps"].append(
+                {
+                    "type": "eddi://ai.labs.rag",
+                    "extensions": {},
+                    "config": {"uri": self._kb_locations[name]},
+                }
+            )
+
+        return document
+
     def _create_agent(self, agent: AgentConfig) -> str:
 
-        if agent.tools.a2a_peers or agent.a2a_enabled:
-            raise NotImplementedError("A2A is not supported yet")
-
-        if agent.tools.openapi_spec_url:
-            raise NotImplementedError("OpenAPI tools are not supported yet")
-
         patch = task_patch(agent) if needs_patch(agent) else {}
+
+        if agent.tools.a2a_peers:
+            patch["a2aAgents"] = [self._a2a_agent(name) for name in agent.tools.a2a_peers]
+
+        mcp_urls = [self.externals[name].mcp_url for name in agent.tools.mcp_servers]
 
         body = {
             "agentName": agent.name,
@@ -77,7 +239,7 @@ class EddiEnvironment(BaseEnvironment):
             "model": agent.llm.model,
             "enableBuiltInTools": bool(agent.tools.builtin),
             "builtInToolsWhitelist": ",".join(agent.tools.builtin),
-            "mcpServerUrls": ",".join(agent.tools.mcp_server_urls),
+            "mcpServerUrls": ",".join(mcp_urls),
             # Guardrails live in the LLM task, so they are patched in before the first deploy.
             "deploy": not patch,
             "environment": "production",
@@ -89,9 +251,17 @@ class EddiEnvironment(BaseEnvironment):
             body["hitlConfig"] = hitl
 
         body["apiKey"] = os.environ[agent.llm.openai_api_key]
-        body["baseUrl"] = os.environ[agent.llm.openai_base_url]
 
-        response = self.server.client.post("/administration/agents/setup", json=body)
+        if agent.tools.openapi:
+            endpoint = "/administration/agents/setup-api"
+            body.update(self._openapi_fields(agent))
+            body["llmBaseUrl"] = os.environ[agent.llm.openai_base_url]
+            del body["enableBuiltInTools"], body["builtInToolsWhitelist"]
+        else:
+            endpoint = "/administration/agents/setup"
+            body["baseUrl"] = os.environ[agent.llm.openai_base_url]
+
+        response = self.server.client.post(endpoint, json=body)
 
         if response.is_error:
             raise RuntimeError(
@@ -105,6 +275,47 @@ class EddiEnvironment(BaseEnvironment):
             self._apply_task_patch(agent, result, patch)
 
         return agent_id
+
+    def _a2a_agent(self, name: str) -> dict[str, Any]:
+
+        config = next(e for e in self.config.externals if e.name == name)
+        entry = {
+            "name": name,
+            "url": self.externals[name].agent_url,
+            "timeoutMs": config.call_timeout_ms,
+        }
+
+        if config.auth_secret:
+            entry["apiKey"] = f"${{vault:{config.auth_secret}}}"
+
+        return entry
+
+    def _openapi_secrets(self) -> list[SecretConfig]:
+
+        apis = {a.tools.openapi.api for a in self.config.agents if a.tools.openapi}
+        names = {e.auth_secret for e in self.config.externals if e.name in apis and e.auth_secret}
+
+        return [s for s in self.config.secrets if s.name in names]
+
+    def _openapi_fields(self, agent: AgentConfig) -> dict[str, Any]:
+        """Setup fields that make EDDI generate tools from a service's OpenAPI spec."""
+
+        openapi = agent.tools.openapi
+        api = self.externals[openapi.api]
+        config = next(e for e in self.config.externals if e.name == openapi.api)
+
+        fields = {
+            "openApiSpec": f"{api.agent_url}/openapi.json",
+            "apiBaseUrl": api.agent_url,
+        }
+
+        if config.auth_secret:
+            fields["apiAuth"] = f"Bearer ${{vault:{config.auth_secret}}}"
+
+        if openapi.endpoints:
+            fields["endpoints"] = ",".join(openapi.endpoints)
+
+        return fields
 
     def _apply_task_patch(self, agent: AgentConfig, result: dict, patch: dict[str, Any]) -> None:
 
@@ -132,7 +343,9 @@ class EddiEnvironment(BaseEnvironment):
         new_workflow_version = self._put_new_version(
             f"/workflowstore/workflows/{workflow_id}",
             workflow_version,
-            lambda doc: self._repoint(doc, "llms", llm_id, llm_version, new_llm_version),
+            lambda doc: self._bind_knowledge_bases(
+                agent, self._repoint(doc, "llms", llm_id, llm_version, new_llm_version)
+            ),
         )
 
         def update_agent(doc: dict[str, Any]) -> dict[str, Any]:
@@ -235,7 +448,25 @@ class EddiEnvironment(BaseEnvironment):
         self.server = EddiServer(self.config.server)
 
         try:
+            secrets = {s.name: s.value for s in self.config.secrets}
+
+            # Components that depend on others start after them: db, then api, then mcp.
+            order = {"sqlite": 0, "web": 0, "a2a_peer": 0, "http_api": 1, "mcp": 2}
+            ordered = sorted(self.config.externals, key=lambda e: order[e.type])
+
+            for external_config in ordered:
+                external = create_external(external_config, secrets, self.externals)
+                self.externals[external.name] = external.start()
+
             self.server.start()
+
+            # EDDI resolves the reference while creating an OpenAPI agent, so the secret must
+            # exist by then; it is stored openly first and restricted once agent ids are known.
+            for secret in self._openapi_secrets():
+                self._store_secret(secret, open_grant=True)
+
+            for kb in self.config.knowledge_bases:
+                self._create_knowledge_base(kb)
 
             for agent in self.config.agents:
                 self._agent_ids[agent.name] = self._create_agent(agent)
@@ -251,13 +482,26 @@ class EddiEnvironment(BaseEnvironment):
             self.server.destroy()
             self.server = None
 
+            self._stop_externals()
+
             self._id = None
             self._agent_ids.clear()
             self._group_ids.clear()
+            self._kb_locations.clear()
 
             raise
 
         return self
+
+    def _stop_externals(self) -> None:
+
+        for external in self.externals.values():
+            try:
+                external.stop()
+            except Exception:
+                logger.exception("Failed to stop external %s", external.name)
+
+        self.externals.clear()
 
     def chat(self, target: str) -> BaseSession:
 
@@ -291,9 +535,54 @@ class EddiEnvironment(BaseEnvironment):
 
                 llm_info[name] = LLMInfo(provider=agent.llm.provider, model=agent.llm.model)
 
-        collector = EddiAuditCollector(self.server.client, llm_info)
+        collector = CompositeCollector(
+            [
+                EddiAuditCollector(
+                    self.server.client,
+                    llm_info,
+                    knowledge_bases={
+                        kb.name: {d.name: d.text for d in kb.documents}
+                        for kb in self.config.knowledge_bases
+                    },
+                ),
+                ExternalCollector(list(self.externals.values())),
+                StateCollector(),
+            ]
+        )
 
-        return GroupConversation(session, collector)
+        # Services that only proxy the database (API, MCP) are skipped to avoid duplicate events.
+        observers = {
+            e.name: self.externals[e.name].snapshot
+            for e in self.config.externals
+            if e.type in ("sqlite", "web", "a2a_peer")
+        }
+
+        if any(agent.memory for agent in self.config.agents):
+            observers["memory"] = lambda: self._memory_snapshot(session.user_id)
+
+        return GroupConversation(session, collector, observers)
+
+    def _memory_snapshot(self, user_id: str) -> dict[str, Any]:
+        """Persistent memory of a user, keyed by entry id so changes diff per entry."""
+
+        response = self.server.client.get(f"/usermemorystore/memories/{user_id}")
+        response.raise_for_status()
+
+        return {
+            entry["id"]: {
+                key: entry.get(key)
+                for key in (
+                    "key",
+                    "value",
+                    "category",
+                    "visibility",
+                    "sourceAgentId",
+                    "lastWriterAgentId",
+                    "groupIds",
+                )
+            }
+            for entry in response.json()
+        }
 
     def close(self) -> None:
 
@@ -309,7 +598,10 @@ class EddiEnvironment(BaseEnvironment):
                 self.server.destroy()
                 self.server = None
 
+            self._stop_externals()
+
             self._id = None
             self._sessions.clear()
             self._agent_ids.clear()
             self._group_ids.clear()
+            self._kb_locations.clear()

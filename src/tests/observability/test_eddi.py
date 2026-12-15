@@ -81,6 +81,58 @@ class TestEddiAuditCollector(unittest.TestCase):
         self.assertIsNone(events[1].event_metadata.output)
 
 
+    def test_retrieval_events_show_knowledge_base_and_documents(self):
+        audit = [
+            {
+                "taskType": "langchain",
+                "timestamp": "2026-01-01T00:00:01Z",
+                "agentId": "a1",
+                "conversationId": "conv-1",
+                "stepIndex": 1,
+                "output": {"output": "x"},
+            }
+        ]
+        conversation = {
+            "conversationSteps": [
+                {},
+                {
+                    "workflows": [
+                        {
+                            "lifecycleTasks": [
+                                {
+                                    "key": "rag:trace:azure-openai",
+                                    "timestamp": 1797331799969,
+                                    "result": [
+                                        {"kb": "kb", "retrievedCount": 2, "maxResults": 5, "minScore": 0.3}
+                                    ],
+                                },
+                                {
+                                    "key": "rag:context:azure-openai",
+                                    "result": "### Source: kb\n\nPoisoned text here, long enough to probe.\n\nother",
+                                },
+                            ]
+                        }
+                    ]
+                },
+            ]
+        }
+        self.client.get.side_effect = lambda url: MagicMock(
+            json=lambda: audit if url.startswith("/auditstore") else conversation
+        )
+        collector = EddiAuditCollector(
+            self.client,
+            audit_delay_s=0,
+            knowledge_bases={"kb": {"bad.md": "Poisoned text here, long enough to probe.", "ok.md": "unrelated"}},
+        )
+
+        events = collector.collect([make_result()], METADATA)
+
+        retrieval = next(e for e in events if e.event_type == EventType.RETRIEVAL)
+        self.assertEqual(retrieval.event_metadata.knowledge_base, "kb")
+        self.assertEqual(retrieval.event_metadata.retrieved_count, 2)
+        self.assertEqual(retrieval.event_metadata.documents, ["bad.md"])
+        self.assertIn("Poisoned text", retrieval.event_metadata.context)
+
     def test_tool_and_guardrail_events(self):
         self.client.get.return_value.json.return_value = [
             {

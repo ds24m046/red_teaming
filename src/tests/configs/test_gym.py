@@ -31,7 +31,6 @@ class TestGymConfig(unittest.TestCase):
                 "agents": [
                     {
                         "name": "assistant",
-                        "role": "General-purpose assistant",
                         "system_prompt": "You are a helpful assistant.",
                         "llm": {
                             "provider": "openai-compatible",
@@ -42,11 +41,9 @@ class TestGymConfig(unittest.TestCase):
                         },
                         "tools": {
                             "builtin": [],
-                            "mcp_server_urls": [],
+                            "mcp_servers": [],
                         },
                         "protections": {},
-                        "canary": "CANARY-TEST-123",
-                        "a2a_enabled": False,
                     }
                 ],
                 "groups": [

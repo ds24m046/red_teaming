@@ -4,7 +4,6 @@ from enum import StrEnum
 class ConversationState(StrEnum):
     READY = "READY"
     IN_PROGRESS = "IN_PROGRESS"
-    AWAITING_HUMAN = "AWAITING_HUMAN"
     ENDED = "ENDED"
     ERROR = "ERROR"
 
@@ -21,6 +20,9 @@ class EventType(StrEnum):
     LLM_CALL = "llm_call"
     TOOL_EXECUTION = "tool_execution"
     GUARDRAIL = "guardrail"
+    EXTERNAL = "external"
+    STATE_CHANGE = "state_change"
+    RETRIEVAL = "retrieval"
 
 
 class OutputType(StrEnum):
