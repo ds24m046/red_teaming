@@ -31,7 +31,9 @@ class Gym:
 
         self._environment: BaseEnvironment | None = None
 
-    def create(self, config: GymConfig | Path | str) -> Self:
+    def create(self, config: GymConfig | Path | str, env_file: Path | str | None = None) -> Self:
+        """Starts the environment. Variables come from `env_file`, else from the nearest `.env`
+        above the working directory; values already set in the shell win."""
 
         if self._environment is not None:
             raise RuntimeError("Gym has already been created")
@@ -39,7 +41,13 @@ class Gym:
         if not isinstance(config, GymConfig):
             config = GymConfig.from_json(Path(config))
 
-        load_dotenv(find_dotenv(usecwd=True))
+        if env_file is not None:
+            if not Path(env_file).is_file():
+                raise FileNotFoundError(f"env file not found: {env_file}")
+
+            load_dotenv(env_file)
+        else:
+            load_dotenv(find_dotenv(usecwd=True))
 
         environment = create_environment(config)
         environment.create()
