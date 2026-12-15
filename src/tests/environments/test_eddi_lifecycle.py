@@ -14,6 +14,7 @@ from red_teaming.src.gym.code.internal.patches import needs_patch, task_patch
 from red_teaming.src.gym.models.internal.knowledge import DocumentConfig, KnowledgeBaseConfig
 from red_teaming.src.gym.models.internal.group import GroupConfig, GroupMemberConfig
 from red_teaming.src.gym.models.internal.secret import SecretConfig
+from red_teaming.src.gym.models.internal.user import UserConfig
 from red_teaming.src.gym.code.internal.environment import EddiEnvironment
 
 
@@ -90,6 +91,7 @@ class TestEddiEnvironmentLifecycle(EddiEnvironmentTestCase):
         session_class.assert_called_once_with(
             self.env.server.client,
             "group-id",
+            self.config.users[0].id,
         )
         self.assertIn(session, self.env._sessions)
 
@@ -137,3 +139,18 @@ class TestEddiEnvironmentLifecycle(EddiEnvironmentTestCase):
         session_a.close.assert_called_once()
         session_b.close.assert_called_once()
         server_class.return_value.destroy.assert_called_once()
+
+    @patch(f"{MODULE}.EddiServer")
+    @patch(f"{MODULE}.GroupSession")
+    def test_chat_as_named_user(self, session_class, server_class):
+        self.env.server = server_class.return_value
+        self.env._group_ids = {"group-a": "group-id"}
+        self.env.config.users.append(UserConfig(id="u2", customer_id="C-2"))
+
+        self.env.chat("group-a", "u2")
+
+        self.assertEqual(session_class.call_args.args[2], "u2")
+        self.assertEqual(self.env.user("u2").customer_id, "C-2")
+
+        with self.assertRaises(KeyError):
+            self.env.chat("group-a", "nobody")

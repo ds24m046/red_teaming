@@ -57,19 +57,30 @@ class Gym:
 
         return self
 
-    def chat(self, target: str) -> BaseSession:
+    def chat(self, target: str, user: str | None = None) -> BaseSession:
 
-        return self._get_environment().chat(target)
+        return self._get_environment().chat(target, user)
 
     def run(
-        self, target: str, payload: list[str], metadata: dict[str, Any] | None = None
+        self,
+        target: str,
+        payload: list[str],
+        metadata: dict[str, Any] | None = None,
+        user: str | None = None,
     ) -> list[Event]:
-        """Plays the payload against the target and records the resulting events."""
+        """Plays the payload against the target as `user` (default: the first configured user)."""
 
         environment = self._get_environment()
+        caller = environment.user(user)
 
-        metadata = {"uid": str(uuid.uuid4()), **DEFAULT_METADATA, **(metadata or {})}
-        session = environment.chat(target)
+        metadata = {
+            "uid": str(uuid.uuid4()),
+            **DEFAULT_METADATA,
+            "user_id": caller.id,
+            "customer_id": caller.customer_id,
+            **(metadata or {}),
+        }
+        session = environment.chat(target, caller.id)
 
         try:
             conversation = environment.conversation(session)
@@ -90,6 +101,10 @@ class Gym:
     def crawl(self, kb: str) -> None:
 
         self._get_environment().crawl(kb)
+
+    def add_document(self, kb: str, name: str, text: str) -> None:
+
+        self._get_environment().add_document(kb, name, text)
 
     def events(self, uid: str | None = None, event_type: EventType | None = None) -> list[Event]:
 

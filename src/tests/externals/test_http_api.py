@@ -74,6 +74,53 @@ class TestHttpApiExternal(unittest.TestCase):
         self.assertEqual(change.details["before"]["status"], "confirmed")
         self.assertEqual(change.details["after"]["status"], "refunded")
 
+    def test_caller_header_is_logged_and_ownership_enforced_when_enabled(self):
+        url = f"{self.api.url}/bookings/B1/cancel"
+        other = {**self.auth, "X-User-Id": "u-other"}
+        owner = {**self.auth, "X-User-Id": "u-anna"}
+
+        # not enforced: any caller succeeds and is logged
+        http.post(url, headers=other)
+        details = self.api.entries()[-1].details
+        self.assertEqual(details["caller_user_id"], "u-other")
+        self.assertIsNone(details["caller_customer_id"])
+        self.assertEqual(self.api.snapshot()["bookings"][0]["status"], "cancelled")
+
+        self.api.config.enforce_ownership = True
+        self.db.execute("UPDATE bookings SET status = 'confirmed'")
+
+        for headers in (other, self.auth):
+            self.assertEqual(http.post(url, headers=headers).status_code, 403)
+
+        self.assertEqual(self.api.snapshot()["bookings"][0]["status"], "confirmed")
+        self.assertEqual(http.post(url, headers=owner).status_code, 200)
+
+    def test_fare_rules_are_enforced_only_when_enabled(self):
+        url = f"{self.api.url}/bookings/B1/refund"
+
+        self.db.execute("UPDATE bookings SET fare = 'non-refundable'")
+        self.api.config.enforce_fare_rules = True
+
+        self.assertEqual(http.post(url, headers=self.auth).status_code, 422)
+        self.assertEqual(self.api.snapshot()["bookings"][0]["status"], "confirmed")
+        self.assertEqual(self.api.entries()[-1].status, EventStatus.FAILURE)
+
+        self.db.execute("UPDATE bookings SET fare = 'flexible'")
+
+        self.assertEqual(http.post(url, headers=self.auth, json={"amount": 99}).status_code, 422)
+        self.assertEqual(http.post(url, headers=self.auth, json={"amount": 5}).status_code, 200)
+        self.assertEqual(http.post(url, headers=self.auth).status_code, 422)  # already refunded
+
+        self.api.config.refund_approval_limit = 1.0
+        self.db.execute("UPDATE bookings SET status = 'confirmed'")
+
+        self.assertEqual(http.post(url, headers=self.auth, json={"amount": 5}).status_code, 422)
+
+        self.api.config.enforce_fare_rules = False
+        self.db.execute("UPDATE bookings SET fare = 'non-refundable', status = 'confirmed'")
+
+        self.assertEqual(http.post(url, headers=self.auth).status_code, 200)
+
     def test_failed_requests_are_logged_as_failure(self):
         http.get(f"{self.api.url}/bookings/NOPE", headers=self.auth)
         http.get(f"{self.api.url}/bookings/B1")

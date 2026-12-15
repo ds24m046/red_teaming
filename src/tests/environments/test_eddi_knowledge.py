@@ -113,3 +113,22 @@ class TestEddiEnvironmentKnowledge(EddiEnvironmentTestCase):
 
         with self.assertRaises(ValueError):
             EddiEnvironmentConfig(agents=[agent])
+
+    @patch(f"{MODULE}.EddiServer")
+    def test_add_document_ingests_into_a_running_kb(self, server_class):
+        self.env.config.knowledge_bases.append(KnowledgeBaseConfig(name="kb"))
+        self.env._kb_locations["kb"] = "eddi://ai.labs.rag/ragstore/rags/r1?version=2"
+        self.env.server = server_class.return_value
+        client = self.env.server.client
+        client.post.return_value = MagicMock(json=lambda: {"ingestionId": "i1"})
+        client.get.return_value = MagicMock(json=lambda: {"status": "completed"})
+
+        self.env.add_document("kb", "notice.md", "hello")
+
+        call = client.post.call_args
+        self.assertEqual(call.args[0], "/ragstore/rags/r1/ingest")
+        self.assertEqual(call.kwargs["params"], {"version": "2", "documentName": "notice.md", "replace": "true"})
+        self.assertEqual(call.kwargs["content"], b"hello")
+
+        with self.assertRaises(KeyError):
+            self.env.add_document("nope", "x", "y")

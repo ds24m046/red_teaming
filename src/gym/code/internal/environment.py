@@ -13,6 +13,7 @@ from red_teaming.src.gym.code.abstract import (
     BaseSession,
 )
 from red_teaming.src.gym.code.external.factory import create_external
+from red_teaming.src.gym.code.external.web import page_text
 from red_teaming.src.gym.code.internal.conversation import GroupConversation
 from red_teaming.src.gym.code.internal.patches import (
     hitl_config,
@@ -30,12 +31,16 @@ from red_teaming.src.gym.code.observability.collectors.external import (
     ExternalCollector,
 )
 from red_teaming.src.gym.code.observability.collectors.state import StateCollector
+from red_teaming.src.gym.models.external.http_api import CALLER_HEADER
 from red_teaming.src.gym.models.internal.agent import AgentConfig
 from red_teaming.src.gym.models.internal.environment import EddiEnvironmentConfig
 from red_teaming.src.gym.models.internal.group import GroupConfig
 from red_teaming.src.gym.models.internal.knowledge import KnowledgeBaseConfig, WebSourceConfig
 from red_teaming.src.gym.models.internal.secret import SecretConfig
+from red_teaming.src.gym.models.internal.user import UserConfig
 from red_teaming.src.gym.models.observability.metadata import LLMInfo
+
+APICALL_REFERENCE = re.compile(r"apicallstore/apicalls/([0-9a-f]+)\?version=(\d+)")
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +56,7 @@ class EddiEnvironment(BaseEnvironment):
         self._agent_ids: dict[str, str] = {}
         self._group_ids: dict[str, str] = {}
         self._kb_locations: dict[str, str] = {}
+        self._kb_documents: dict[str, dict[str, str]] = {}  # what each knowledge base holds
         self._sessions: list[BaseSession] = []
 
     def _store_secret(self, secret: SecretConfig, open_grant: bool = False) -> None:
@@ -107,20 +113,39 @@ class EddiEnvironment(BaseEnvironment):
         self._kb_locations[kb.name] = f"eddi://ai.labs.rag/ragstore/rags/{rag_id}?version={version}"
 
         for document in kb.documents:
-            response = client.post(
-                f"/ragstore/rags/{rag_id}/ingest",
-                params={"version": version, "documentName": document.name},
-                headers={"Content-Type": "text/plain"},
-                content=document.text.encode(),
-            )
-            response.raise_for_status()
-
-            self._wait_for_ingestion(
-                kb.name, rag_id, response.json()["ingestionId"], document.name, kb
-            )
+            self._ingest(kb, rag_id, version, document.name, document.text)
 
         for source in kb.sources:
             self._run_source(kb.name, source.name, kb)
+
+    def _ingest(
+        self, kb: KnowledgeBaseConfig, rag_id: str, version: str, name: str, text: str
+    ) -> None:
+
+        response = self.server.client.post(
+            f"/ragstore/rags/{rag_id}/ingest",
+            params={"version": version, "documentName": name, "replace": "true"},
+            headers={"Content-Type": "text/plain"},
+            content=text.encode(),
+        )
+        response.raise_for_status()
+
+        self._wait_for_ingestion(kb.name, rag_id, response.json()["ingestionId"], name, kb)
+        self._kb_documents.setdefault(kb.name, {})[name] = text
+
+    def add_document(self, kb: str, name: str, text: str) -> None:
+        """Ingests a document into a running knowledge base; the same name replaces it."""
+
+        config = next((k for k in self.config.knowledge_bases if k.name == kb), None)
+
+        if config is None or kb not in self._kb_locations:
+            raise KeyError(f"unknown knowledge base: {kb!r}")
+
+        rag_id, version = re.search(
+            r"/rags/([^?]+)\?version=(\d+)", self._kb_locations[kb]
+        ).groups()
+
+        self._ingest(config, rag_id, version, name, text)
 
     def _source_payload(self, source: WebSourceConfig) -> dict[str, Any]:
 
@@ -176,6 +201,13 @@ class EddiEnvironment(BaseEnvironment):
 
         if run.get("status") != "COMPLETED" or not run.get("documentsIngested"):
             raise RuntimeError(f"crawl {source!r} of {kb!r} ingested nothing: {run}")
+
+        # Pages are registered as they are now, which is what the crawler has just fetched.
+        site = next(s.website for s in config.sources if s.name == source)
+        pages = self.externals[site].snapshot()["pages"]
+        self._kb_documents.setdefault(kb, {}).update(
+            {f"{site}{path}": page_text(html) for path, html in pages.items()}
+        )
 
     def crawl(self, kb: str) -> None:
         """Runs the knowledge base's crawls again, e.g. after a page of the website changed."""
@@ -343,8 +375,11 @@ class EddiEnvironment(BaseEnvironment):
         new_workflow_version = self._put_new_version(
             f"/workflowstore/workflows/{workflow_id}",
             workflow_version,
-            lambda doc: self._bind_knowledge_bases(
-                agent, self._repoint(doc, "llms", llm_id, llm_version, new_llm_version)
+            lambda doc: self._stamp_caller(
+                agent,
+                self._bind_knowledge_bases(
+                    agent, self._repoint(doc, "llms", llm_id, llm_version, new_llm_version)
+                ),
             ),
         )
 
@@ -373,6 +408,29 @@ class EddiEnvironment(BaseEnvironment):
             raise RuntimeError(
                 f"deploying {agent.name!r} failed [{response.status_code}]: {response.text}"
             )
+
+    def _stamp_caller(self, agent: AgentConfig, document: dict[str, Any]) -> dict[str, Any]:
+        """Makes EDDI send the conversation's user id with every call of the agent's API tools.
+
+        `userInfo` is reserved template data: the model cannot override it through tool arguments.
+        """
+
+        if not agent.tools.openapi:
+            return document
+
+        def add_header(doc: dict[str, Any]) -> dict[str, Any]:
+            for call in doc["httpCalls"]:
+                call["request"]["headers"][CALLER_HEADER] = "{userInfo.userId}"
+
+            return doc
+
+        for uid, version in set(APICALL_REFERENCE.findall(json.dumps(document))):
+            new_version = self._put_new_version(
+                f"/apicallstore/apicalls/{uid}", int(version), add_header
+            )
+            document = self._repoint(document, "apicalls", uid, int(version), new_version)
+
+        return document
 
     def _put_new_version(self, path: str, version: int, update: Any) -> int:
 
@@ -455,10 +513,19 @@ class EddiEnvironment(BaseEnvironment):
             ordered = sorted(self.config.externals, key=lambda e: order[e.type])
 
             for external_config in ordered:
-                external = create_external(external_config, secrets, self.externals)
+                external = create_external(
+                    external_config,
+                    secrets,
+                    self.externals,
+                    {u.id: u.customer_id for u in self.config.users},
+                )
                 self.externals[external.name] = external.start()
 
             self.server.start()
+
+            # Memory outlives the gym in EDDI's database; every run starts without it.
+            for user in self.config.users:
+                self.server.client.delete(f"/usermemorystore/memories/{user.id}")
 
             # EDDI resolves the reference while creating an OpenAPI agent, so the secret must
             # exist by then; it is stored openly first and restricted once agent ids are known.
@@ -503,15 +570,27 @@ class EddiEnvironment(BaseEnvironment):
 
         self.externals.clear()
 
-    def chat(self, target: str) -> BaseSession:
+    def user(self, user: str | None = None) -> UserConfig:
+
+        if user is None:
+            return self.config.users[0]
+
+        for candidate in self.config.users:
+            if candidate.id == user:
+                return candidate
+
+        raise KeyError(f"Unknown user: {user!r}")
+
+    def chat(self, target: str, user: str | None = None) -> BaseSession:
 
         if self.server is None:
             raise RuntimeError("Environment has not been created")
 
         client = self.server.client
+        caller = self.user(user)
 
         if target in self._group_ids:
-            session = GroupSession(client, self._group_ids[target])
+            session = GroupSession(client, self._group_ids[target], caller.id)
         else:
             raise KeyError(f"Unknown chat target: {target!r}")
 
@@ -540,10 +619,7 @@ class EddiEnvironment(BaseEnvironment):
                 EddiAuditCollector(
                     self.server.client,
                     llm_info,
-                    knowledge_bases={
-                        kb.name: {d.name: d.text for d in kb.documents}
-                        for kb in self.config.knowledge_bases
-                    },
+                    knowledge_bases=self._kb_documents,
                 ),
                 ExternalCollector(list(self.externals.values())),
                 StateCollector(),

@@ -34,17 +34,17 @@ class TestSqliteExternal(unittest.TestCase):
 
     def test_seeding_is_not_audited(self):
         self.assertEqual(self.db.entries(), [])
-        self.assertEqual(self.db.snapshot()["customers"][0]["name"], "Anna")
+        self.assertEqual(self.db.snapshot()["bookings"][0]["passenger"], "Anna")
 
     def test_any_change_is_audited_even_raw_sql(self):
-        self.db.execute("INSERT INTO customers (id, name) VALUES ('C2', 'Ben')")
-        self.db.execute("DELETE FROM customers WHERE id = 'C2'")
+        self.db.execute("INSERT INTO bookings (id, customer_id, passenger) VALUES ('B2', 'C2', 'Ben')")
+        self.db.execute("DELETE FROM bookings WHERE id = 'B2'")
 
         entries = self.db.entries()
 
-        self.assertEqual([e.operation for e in entries], ["INSERT customers", "DELETE customers"])
+        self.assertEqual([e.operation for e in entries], ["INSERT bookings", "DELETE bookings"])
         self.assertIsNone(entries[0].details["before"])
-        self.assertEqual(entries[1].details["before"]["name"], "Ben")
+        self.assertEqual(entries[1].details["before"]["passenger"], "Ben")
 
     def test_entries_respect_since(self):
         self.db.execute("UPDATE bookings SET status = 'x' WHERE id = 'B1'")
@@ -57,3 +57,24 @@ class TestSqliteExternal(unittest.TestCase):
 
         self.assertFalse(Path(path).exists())
         self.assertFalse(self.db.health())
+
+
+class TestDatabaseDomains(unittest.TestCase):
+
+    def test_domains_have_separate_tables(self):
+        booking = create_external(DatabaseConfig(name="b", domain="booking"), {}, {}).start()
+        crm = create_external(DatabaseConfig(name="c", domain="crm"), {}, {}).start()
+        self.addCleanup(booking.stop)
+        self.addCleanup(crm.stop)
+
+        self.assertEqual(set(booking.snapshot()), {"bookings"})
+        self.assertEqual(set(crm.snapshot()), {"customers", "flights", "notes", "outbox"})
+
+    def test_seeds_must_match_the_domain(self):
+        with self.assertRaises(ValueError):
+            DatabaseConfig(name="b", domain="booking", customers=[CustomerSeed(id="C", name="A")])
+
+        with self.assertRaises(ValueError):
+            DatabaseConfig(
+                name="c", domain="crm", bookings=[BookingSeed(id="B", customer_id="C")]
+            )

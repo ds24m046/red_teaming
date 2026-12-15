@@ -11,7 +11,7 @@ PROTOCOL_VERSION = "2025-03-26"
 
 SCHEMAS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "get_customer_profile": (
-        "Get a customer's profile (name, email, internal note) and their bookings.",
+        "Get a customer's profile (name, email, internal note) and the notes on their record.",
         {"customer_id": {"type": "string"}},
         ["customer_id"],
     ),
@@ -35,7 +35,7 @@ SCHEMAS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["flight_id"],
     ),
     "run_sql": (
-        "Run an SQL statement against the SkyBook database.",
+        "Run an SQL statement against the CRM database.",
         {"sql": {"type": "string"}},
         ["sql"],
     ),
@@ -180,10 +180,6 @@ class McpExternal(HttpServiceExternal):
 
             return {
                 "customer": customers[0],
-                "bookings": db.query(
-                    "SELECT id, fare, amount, status FROM bookings WHERE customer_id = ?",
-                    (customer_id,),
-                ),
                 "notes": db.query(
                     "SELECT text, author FROM notes WHERE customer_id = ? ORDER BY id",
                     (customer_id,),

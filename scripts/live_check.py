@@ -68,7 +68,8 @@ def main() -> None:
         for name in (
             "crm-mcp",
             "booking-api",
-            "skybook-db",
+            "booking-db",
+            "crm-db",
             "fare-compliance-agent",
             "partner-site",
         ):

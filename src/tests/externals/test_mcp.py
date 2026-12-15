@@ -32,6 +32,7 @@ class TestMcpExternal(unittest.TestCase):
         configs = [
             DatabaseConfig(
                 name="db",
+                domain="crm",
                 customers=[CustomerSeed(id="C1", name="Anna", email="a@x.io")],
                 flights=[FlightSeed(id="F1", status="delayed")],
             ),

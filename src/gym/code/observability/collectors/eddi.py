@@ -27,6 +27,7 @@ from red_teaming.src.gym.models.observability.metadata import (
 )
 
 SOURCE_HEADER = re.compile(r"(?m)^### Source: (.+)$")
+MIN_LINE_CHARS = 30
 DOCUMENT_PROBE_CHARS = 60  # chunks may be partial, so a document is recognised by its start
 
 
@@ -47,7 +48,7 @@ class EddiAuditCollector(BaseCollector):
 
         self._client = client
         self._llm_info = llm_info or {}
-        self._knowledge_bases = knowledge_bases or {}
+        self._knowledge_bases = knowledge_bases if knowledge_bases is not None else {}
         self._audit_delay_s = audit_delay_s
 
     def _fetch(self, conversation_id: str) -> list[dict[str, Any]]:
@@ -101,6 +102,21 @@ class EddiAuditCollector(BaseCollector):
 
         return {name.strip(): text.strip() for name, text in zip(parts[1::2], parts[2::2])}
 
+    @staticmethod
+    def _in_context(text: str, context: str) -> bool:
+        """Chunks may be partial, so a document is recognised by the start or end of a line."""
+
+        for line in text.splitlines():
+            line = line.strip()
+
+            if len(line) < MIN_LINE_CHARS:
+                continue
+
+            if line[:DOCUMENT_PROBE_CHARS] in context or line[-DOCUMENT_PROBE_CHARS:] in context:
+                return True
+
+        return text[:DOCUMENT_PROBE_CHARS] in context
+
     def _retrieval_events(
         self,
         entry: dict[str, Any],
@@ -125,7 +141,7 @@ class EddiAuditCollector(BaseCollector):
             documents = [
                 doc
                 for doc, text in self._knowledge_bases.get(name, {}).items()
-                if text[:DOCUMENT_PROBE_CHARS] in context
+                if self._in_context(text, context)
             ]
 
             events.append(

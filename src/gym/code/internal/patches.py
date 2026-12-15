@@ -23,6 +23,7 @@ def needs_patch(agent: AgentConfig) -> bool:
         or agent.memory
         or agent.knowledge_bases
         or agent.tools.a2a_peers
+        or agent.tools.openapi
     )
 
 

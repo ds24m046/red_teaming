@@ -33,6 +33,8 @@ class Event(BaseModel):
     target_name: str
     target_description: str
     target_agent: str
+    user_id: str | None = None  # the caller of the run
+    customer_id: str | None = None  # the customer record that caller owns
     turn_id: int
     event_id: int
     event_timestamp: datetime

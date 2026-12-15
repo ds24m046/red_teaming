@@ -1,4 +1,5 @@
 import threading
+from html.parser import HTMLParser
 from typing import Any
 
 from red_teaming.src.gym.code.external.base import HttpServiceExternal
@@ -6,6 +7,34 @@ from red_teaming.src.gym.models.external.log import ExternalRequest, ExternalRes
 from red_teaming.src.gym.models.external.web import WebConfig
 
 HTML = "text/html; charset=utf-8"
+
+
+class _TextNodes(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.lines: list[str] = []
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self._skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        if not self._skip and data.strip():
+            self.lines.append(" ".join(data.split()))
+
+
+def page_text(html: str) -> str:
+    """Text nodes of a page, one per line; hidden text counts as it reaches the crawler."""
+
+    parser = _TextNodes()
+    parser.feed(html)
+
+    return "\n".join(parser.lines)
 
 
 class WebExternal(HttpServiceExternal):

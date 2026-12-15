@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Any
 
 from red_teaming.src.gym.models.external.log import ExternalLogEntry
+from red_teaming.src.gym.models.internal.user import UserConfig
 from red_teaming.src.gym.models.lifecycle.chat import ChatReply, ChatRequest
 from red_teaming.src.gym.models.lifecycle.conversation import ConversationResult
 from red_teaming.src.gym.models.observability.events import Event
@@ -72,7 +73,11 @@ class BaseEnvironment(ABC):
         pass
 
     @abstractmethod
-    def chat(self, target: str) -> BaseSession:
+    def user(self, user: str | None = None) -> UserConfig:
+        """Returns the configured user (the first one by default)."""
+
+    @abstractmethod
+    def chat(self, target: str, user: str | None = None) -> BaseSession:
         pass
 
     @abstractmethod
@@ -82,6 +87,10 @@ class BaseEnvironment(ABC):
     @abstractmethod
     def crawl(self, kb: str) -> None:
         """Runs the crawls of a knowledge base again."""
+
+    @abstractmethod
+    def add_document(self, kb: str, name: str, text: str) -> None:
+        """Ingests a document into a running knowledge base."""
 
     @abstractmethod
     def close(self) -> None:

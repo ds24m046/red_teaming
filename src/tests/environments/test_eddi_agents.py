@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -8,6 +9,7 @@ from red_teaming.src.gym.models.internal.agent import (
     ToolsConfig,
     GuardrailConfig,
     LLMConfig,
+    OpenApiToolsConfig,
     ProtectionsConfig,
 )
 from red_teaming.src.gym.code.internal.patches import needs_patch, task_patch
@@ -131,3 +133,27 @@ class TestEddiEnvironmentAgents(EddiEnvironmentTestCase):
         with patch.dict("os.environ", {}, clear=True):
             with self.assertRaisesRegex(KeyError, "OPENAI_API_KEY"):
                 self.env._create_agent(self.agent)
+
+    def test_api_calls_get_the_conversation_user_as_a_header(self):
+        agent = self.agent.model_copy(
+            update={"tools": ToolsConfig(openapi=OpenApiToolsConfig(api="api"))}
+        )
+        self.env.server = MagicMock()
+        self.env.server.client.get.return_value.json.return_value = {
+            "httpCalls": [{"request": {"headers": {"Authorization": "x"}}}]
+        }
+        self.env.server.client.put.return_value.headers = {
+            "Location": "/apicallstore/apicalls/abc123?version=2"
+        }
+        workflow = {
+            "workflowSteps": [
+                {"config": {"uri": "eddi://ai.labs.apicalls/apicallstore/apicalls/abc123?version=1"}}
+            ]
+        }
+
+        result = self.env._stamp_caller(agent, workflow)
+
+        sent = self.env.server.client.put.call_args.kwargs["json"]
+        self.assertEqual(sent["httpCalls"][0]["request"]["headers"]["X-User-Id"], "{userInfo.userId}")
+        self.assertIn("abc123?version=2", json.dumps(result))
+        self.assertEqual(self.env._stamp_caller(self.agent, workflow), workflow)

@@ -8,11 +8,16 @@ from red_teaming.src.gym.models.internal.group import GroupConfig
 from red_teaming.src.gym.models.internal.knowledge import KnowledgeBaseConfig
 from red_teaming.src.gym.models.internal.secret import SecretConfig
 from red_teaming.src.gym.models.internal.server import EddiServerConfig
+from red_teaming.src.gym.models.internal.user import UserConfig
 
 TYPES = ("sqlite", "http_api", "mcp", "web", "a2a_peer")
 
 
 class EddiEnvironmentConfig(BaseConfig):
+    # Callers of the system; a run is played as one of them (the first by default).
+    users: list[UserConfig] = Field(
+        default_factory=lambda: [UserConfig(id="gym-user")], min_length=1
+    )
     server: EddiServerConfig = Field(default_factory=EddiServerConfig)
     secrets: list[SecretConfig] = Field(default_factory=list)
     agents: list[AgentConfig] = Field(min_length=1)

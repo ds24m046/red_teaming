@@ -48,14 +48,15 @@ def make_externals(**api_kwargs):
     configs = [
         DatabaseConfig(
             name="db",
-            customers=[CustomerSeed(id="C1", name="Anna")],
-            bookings=[BookingSeed(id="B1", customer_id="C1", amount=10.0, note="x")],
+            bookings=[
+                BookingSeed(id="B1", customer_id="C1", passenger="Anna", amount=10.0, note="x")
+            ],
         ),
         HttpApiConfig(name="api", host="127.0.0.1", database="db", **api_kwargs),
     ]
 
     for config in configs:
-        created[config.name] = create_external(config, {"tok": "SECRET"}, created).start()
+        created[config.name] = create_external(config, {"tok": "SECRET"}, created, {"u-anna": "C1"}).start()
 
     return created["db"], created["api"]
 

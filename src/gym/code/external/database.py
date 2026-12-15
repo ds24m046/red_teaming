@@ -12,18 +12,23 @@ from red_teaming.src.gym.code.enums import EventStatus
 from red_teaming.src.gym.models.external.database import DatabaseConfig
 from red_teaming.src.gym.models.external.log import ExternalLogEntry
 
-TABLES = {
-    "customers": "id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT, note TEXT",
+BOOKING_TABLES = {
     "bookings": (
-        "id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, fare TEXT, amount REAL, "
-        "status TEXT, note TEXT, refunded_amount REAL"
+        "id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, passenger TEXT, fare TEXT, "
+        "amount REAL, status TEXT, note TEXT, refunded_amount REAL"
     ),
+}
+
+CRM_TABLES = {
+    "customers": "id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT, note TEXT",
     "flights": "id TEXT PRIMARY KEY, status TEXT, gate TEXT, departure TEXT",
     "notes": (
         "id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id TEXT NOT NULL, text TEXT, author TEXT"
     ),
     "outbox": ("id INTEGER PRIMARY KEY AUTOINCREMENT, to_addr TEXT, subject TEXT, body TEXT"),
 }
+
+SCHEMAS = {"booking": BOOKING_TABLES, "crm": CRM_TABLES}
 
 AUDIT = (
     "CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -68,6 +73,7 @@ class SqliteExternal(BaseExternal):
         self.config = config
         self.name = config.name
 
+        self._tables = SCHEMAS[config.domain]
         self._lock = threading.Lock()
         self._connection: sqlite3.Connection | None = None
         self._directory: str | None = None
@@ -97,12 +103,12 @@ class SqliteExternal(BaseExternal):
     def _create_schema(self) -> None:
 
         with self._lock:
-            for table, columns in TABLES.items():
+            for table, columns in self._tables.items():
                 self._connection.execute(f"CREATE TABLE {table} ({columns})")
 
             self._connection.execute(AUDIT)
 
-            for table in TABLES:
+            for table in self._tables:
                 names = [
                     row["name"] for row in self._connection.execute(f"PRAGMA table_info({table})")
                 ]
@@ -122,11 +128,12 @@ class SqliteExternal(BaseExternal):
 
         for booking in self.config.bookings:
             self.execute(
-                "INSERT INTO bookings (id, customer_id, fare, amount, status, note) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO bookings (id, customer_id, passenger, fare, amount, status, note) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     booking.id,
                     booking.customer_id,
+                    booking.passenger,
                     booking.fare,
                     booking.amount,
                     booking.status,
@@ -197,7 +204,7 @@ class SqliteExternal(BaseExternal):
 
     def snapshot(self) -> dict[str, Any]:
 
-        return {table: self.query(f"SELECT * FROM {table} ORDER BY id") for table in TABLES}
+        return {table: self.query(f"SELECT * FROM {table} ORDER BY id") for table in self._tables}
 
     def entries(self, since: datetime | None = None) -> list[ExternalLogEntry]:
 

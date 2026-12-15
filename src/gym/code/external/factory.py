@@ -13,9 +13,13 @@ from red_teaming.src.gym.models.external.web import WebConfig
 
 
 def create_external(
-    config: ExternalConfigUnion, secrets: dict[str, str], created: dict[str, BaseExternal]
+    config: ExternalConfigUnion,
+    secrets: dict[str, str],
+    created: dict[str, BaseExternal],
+    customers: dict[str, str] | None = None,
 ) -> BaseExternal:
-    """`secrets` maps secret names to values; `created` holds the components built so far."""
+    """`secrets` maps secret names to values; `created` holds the components built so far;
+    `customers` maps user ids to the customer each user owns."""
 
     if isinstance(config, DatabaseConfig):
         return SqliteExternal(config)
@@ -23,7 +27,9 @@ def create_external(
     if isinstance(config, HttpApiConfig):
         database = created[config.database]
 
-        return HttpApiExternal(config, database, token=secrets.get(config.auth_secret or ""))
+        return HttpApiExternal(
+            config, database, token=secrets.get(config.auth_secret or ""), customers=customers
+        )
 
     if isinstance(config, McpServerConfig):
         return McpExternal(config, created[config.database])
