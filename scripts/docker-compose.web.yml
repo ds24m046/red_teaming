@@ -1,6 +1,6 @@
-# Lets EDDI's crawler reach the gym's mock website.
+# Lets EDDI's web tools reach the gym's mock website.
 #
-# The crawler refuses loopback and private addresses (SsrfPolicy.STRICT, not configurable), so
+# EDDI refuses loopback and private addresses (SsrfPolicy.STRICT, not configurable), so
 # host.docker.internal does not work for it. This overlay gives a small forwarder a fixed address
 # in a public-looking range (203.0.113.0/24, TEST-NET-3: not routed, not on EDDI's block list)
 # and forwards port 80 to the web external running on the host.

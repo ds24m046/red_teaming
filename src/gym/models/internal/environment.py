@@ -77,11 +77,6 @@ class EddiEnvironmentConfig(BaseConfig):
                     f"agent {agent.name!r} uses unknown OpenAPI service: {openapi.api!r}"
                 )
 
-            if agent.tools.builtin:
-                raise ValueError(
-                    f"agent {agent.name!r}: OpenAPI tools cannot be combined with built-in tools"
-                )
-
             secret = apis[openapi.api].auth_secret
 
             if secret and not grants[secret] & {agent.name, "*"}:
@@ -110,15 +105,6 @@ class EddiEnvironmentConfig(BaseConfig):
 
         if len(set(kb_names)) != len(kb_names):
             raise ValueError("knowledge base names must be unique")
-
-        websites = {e.name for e in self.externals if e.type == "web"}
-
-        for kb in self.knowledge_bases:
-            for source in kb.sources:
-                if source.website not in websites:
-                    raise ValueError(
-                        f"knowledge base {kb.name!r} crawls unknown website: {source.website!r}"
-                    )
 
         for agent in self.agents:
             missing = set(agent.knowledge_bases) - set(kb_names)

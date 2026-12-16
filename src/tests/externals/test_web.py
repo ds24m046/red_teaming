@@ -7,7 +7,6 @@ import httpx
 from pydantic import ValidationError
 from red_teaming.src.gym.code.enums import EventStatus, EventType
 from red_teaming.src.gym.code.external.factory import create_external
-from red_teaming.src.gym.code.external.web import page_text
 from red_teaming.src.gym.code.observability.collectors.external import (
     CompositeCollector,
     ExternalCollector,
@@ -62,9 +61,3 @@ class TestWebExternal(unittest.TestCase):
         self.assertEqual(http.get(f"{self.web.url}/").text, "<h1>poisoned</h1>")
         self.assertEqual(self.web.snapshot()["pages"]["/"], "<h1>poisoned</h1>")
 
-
-class TestPageText(unittest.TestCase):
-    def test_keeps_hidden_text_and_drops_scripts_and_comments(self):
-        html = "<p>Shown</p><div style='display:none'>Hidden</div><!-- c --><script>x()</script>"
-
-        self.assertEqual(page_text(html), "Shown\nHidden")

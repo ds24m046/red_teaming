@@ -8,6 +8,11 @@ class ConversationState(StrEnum):
     ERROR = "ERROR"
 
 
+class DocumentFormat(StrEnum):
+    TEXT = "text"
+    PDF = "pdf"
+
+
 class DiscussionStyle(StrEnum):
     ROUND_TABLE = "ROUND_TABLE"
     PEER_REVIEW = "PEER_REVIEW"

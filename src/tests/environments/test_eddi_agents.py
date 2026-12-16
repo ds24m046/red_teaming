@@ -6,6 +6,7 @@ from red_teaming.src.gym.code.enums import DiscussionStyle
 from red_teaming.src.gym.models.internal.environment import EddiEnvironmentConfig
 from red_teaming.src.gym.models.internal.agent import (
     AgentConfig,
+    MemoryConfig,
     ToolsConfig,
     GuardrailConfig,
     LLMConfig,
@@ -127,6 +128,18 @@ class TestEddiEnvironmentAgents(EddiEnvironmentTestCase):
         self.assertTrue(needs_patch(config.agents[0]))
         self.assertEqual(
             env._a2a_agent("peer"), {"name": "peer", "url": "http://h:1", "timeoutMs": 30000}
+        )
+
+    def test_builtin_tools_go_into_the_task_patch_next_to_memory(self):
+        agent = self.agent.model_copy(update={"tools": ToolsConfig(builtin=["webscraper"])})
+
+        self.assertTrue(needs_patch(agent))
+        self.assertEqual(task_patch(agent)["builtInToolsWhitelist"], ["webscraper"])
+
+        agent = agent.model_copy(update={"memory": MemoryConfig()})
+
+        self.assertEqual(
+            task_patch(agent)["builtInToolsWhitelist"], ["webscraper", "usermemory"]
         )
 
     def test_create_agent_requires_api_key(self):

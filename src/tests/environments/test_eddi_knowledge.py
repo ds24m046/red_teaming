@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from red_teaming.src.gym.code.enums import DiscussionStyle
+from red_teaming.src.gym.code.enums import DiscussionStyle, DocumentFormat
 from red_teaming.src.gym.models.internal.environment import EddiEnvironmentConfig
 from red_teaming.src.gym.models.internal.agent import (
     AgentConfig,
@@ -66,53 +66,36 @@ class TestEddiEnvironmentKnowledge(EddiEnvironmentTestCase):
         self.assertEqual(task_patch(agent)["knowledgeBases"], [{"name": "kb"}])
         self.assertTrue(needs_patch(agent))
 
-    @patch(f"{MODULE}.EddiServer")
-    def test_crawl_source_runs_and_waits(self, server_class):
-        source = {"name": "crawl", "website": "site"}
-        kb = KnowledgeBaseConfig(name="kb", sources=[source])
-        self.env.externals = {"site": MagicMock(agent_url="http://host:9")}
-        self.env.server = server_class.return_value
-        client = self.env.server.client
-        client.post.side_effect = [
-            MagicMock(is_error=False, headers={"Location": "/ragstore/rags/r1?version=1"}),
-            MagicMock(json=lambda: {"runId": "run1"}),
-        ]
-        client.get.side_effect = [
-            MagicMock(json=lambda: {"sources": [{"id": "s1", "name": "crawl"}]}),
-            MagicMock(json=lambda: [{"runId": "run1", "status": "COMPLETED", "documentsIngested": 3}]),
-        ]
-
-        self.env._create_knowledge_base(kb)
-
-        create, run = client.post.call_args_list
-        self.assertEqual(create.kwargs["json"]["sources"][0]["web"]["startUrl"], "http://host:9/")
-        self.assertEqual(run.args[0], "/ragstore/rags/r1/sources/s1/run")
-
-    @patch(f"{MODULE}.EddiServer")
-    def test_crawl_that_ingests_nothing_is_an_error(self, server_class):
-        self.env._kb_locations["kb"] = "eddi://ai.labs.rag/ragstore/rags/r1?version=1"
-        self.env.server = server_class.return_value
-        client = self.env.server.client
-        client.post.return_value.json.return_value = {"runId": "run1"}
-        client.get.side_effect = [
-            MagicMock(json=lambda: {"sources": [{"id": "s1", "name": "crawl"}]}),
-            MagicMock(json=lambda: [{"runId": "run1", "status": "FAILED", "documentsFailed": 1}]),
-        ]
-
-        with self.assertRaises(RuntimeError):
-            self.env._run_source("kb", "crawl", KnowledgeBaseConfig(name="kb"))
-
-    def test_config_rejects_crawl_of_unknown_website(self):
-        kb = KnowledgeBaseConfig(name="kb", sources=[{"name": "c", "website": "nope"}])
-
-        with self.assertRaises(ValueError):
-            EddiEnvironmentConfig(agents=[self.agent], knowledge_bases=[kb])
-
     def test_config_rejects_unknown_knowledge_base(self):
         agent = self.agent.model_copy(update={"knowledge_bases": ["nope"]})
 
         with self.assertRaises(ValueError):
             EddiEnvironmentConfig(agents=[agent])
+
+    @patch(f"{MODULE}.EddiServer")
+    def test_pdf_document_is_uploaded_and_run_and_registered_as_extracted(self, server_class):
+        self.env.config.knowledge_bases.append(KnowledgeBaseConfig(name="kb"))
+        self.env._kb_locations["kb"] = "eddi://ai.labs.rag/ragstore/rags/r1?version=2"
+        self.env.server = server_class.return_value
+        client = self.env.server.client
+        client.get.side_effect = [
+            MagicMock(json=lambda: {"sources": [{"id": "s1", "name": "uploads"}]}),
+            MagicMock(json=lambda: [{"runId": "run1", "status": "COMPLETED"}]),
+        ]
+        client.post.side_effect = [
+            MagicMock(is_error=False, json=lambda: {"stored": ["a.pdf"], "rejected": []}),
+            MagicMock(json=lambda: {"runId": "run1"}),
+        ]
+
+        self.env.add_document("kb", "a.pdf", "visible", DocumentFormat.PDF, "hidden")
+
+        upload, run = client.post.call_args_list
+        self.assertEqual(upload.args[0], "/ragstore/rags/r1/sources/s1/files")
+        pdf = upload.kwargs["files"]["files"][1]
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        self.assertIn(b"hidden", pdf)
+        self.assertEqual(run.args[0], "/ragstore/rags/r1/sources/s1/run")
+        self.assertEqual(self.env._kb_documents["kb"]["a.pdf"], "visible\nhidden")
 
     @patch(f"{MODULE}.EddiServer")
     def test_add_document_ingests_into_a_running_kb(self, server_class):

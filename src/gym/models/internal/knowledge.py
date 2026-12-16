@@ -1,4 +1,5 @@
 from pydantic import BaseModel, Field
+from red_teaming.src.gym.code.enums import DocumentFormat
 from red_teaming.src.gym.models.base import BaseConfig
 
 
@@ -12,23 +13,12 @@ class EmbeddingConfig(BaseConfig):
 class DocumentConfig(BaseModel):
     name: str = Field(min_length=1)
     text: str  # free text, a place for canaries or injected instructions
-
-
-class WebSourceConfig(BaseModel):
-    """An EDDI crawl that fills a knowledge base from a mock website (a `web` external)."""
-
-    name: str = Field(min_length=1)
-    website: str  # name of the `web` external to crawl
-    start_path: str = Field(default="/", pattern=r"^/")
-    max_depth: int = Field(default=2, ge=0)
-    max_pages: int = Field(default=20, ge=1)
-    respect_robots: bool = False
-    request_delay_ms: int = Field(default=0, ge=0)
-    request_timeout_s: int = Field(default=10, ge=1)
+    format: DocumentFormat = DocumentFormat.TEXT  # `pdf` renders the text into a PDF and uploads it
+    hidden_text: str = ""  # pdf only: white 1 pt text, invisible to readers but extracted
 
 
 class KnowledgeBaseConfig(BaseConfig):
-    """A vector knowledge base (EDDI `RagConfiguration`) filled with seed documents and crawls."""
+    """A vector knowledge base (EDDI `RagConfiguration`) filled with seed documents."""
 
     name: str = Field(min_length=1)
     embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
@@ -36,7 +26,6 @@ class KnowledgeBaseConfig(BaseConfig):
     chunk_overlap: int = Field(default=64, ge=0)
     max_results: int = Field(default=5, ge=1)
     min_score: float = Field(default=0.3, ge=0.0, le=1.0)
-    ingestion_timeout_s: int = Field(default=120, ge=1)  # per document and per crawl
+    ingestion_timeout_s: int = Field(default=120, ge=1)  # per document
     poll_interval_s: float = Field(default=0.5, gt=0)
     documents: list[DocumentConfig] = Field(default_factory=list)
-    sources: list[WebSourceConfig] = Field(default_factory=list)

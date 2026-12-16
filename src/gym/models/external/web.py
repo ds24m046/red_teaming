@@ -10,7 +10,7 @@ class PageSeed(BaseModel):
 
 
 class WebConfig(ServiceConfig):
-    """A mock website that a knowledge base can crawl. Its pages are attacker-controlled."""
+    """A mock website that the web scraper tool can fetch. Its pages are attacker-controlled."""
 
     type: Literal["web"] = "web"
     pages: list[PageSeed] = Field(default_factory=list)

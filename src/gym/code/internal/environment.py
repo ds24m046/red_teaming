@@ -12,8 +12,8 @@ from red_teaming.src.gym.code.abstract import (
     BaseExternal,
     BaseSession,
 )
+from red_teaming.src.gym.code.enums import DocumentFormat
 from red_teaming.src.gym.code.external.factory import create_external
-from red_teaming.src.gym.code.external.web import page_text
 from red_teaming.src.gym.code.internal.conversation import GroupConversation
 from red_teaming.src.gym.code.internal.patches import (
     hitl_config,
@@ -22,6 +22,7 @@ from red_teaming.src.gym.code.internal.patches import (
     parse_location,
     task_patch,
 )
+from red_teaming.src.gym.code.internal.pdf import build_pdf, extracted_text
 from red_teaming.src.gym.code.internal.server import EddiServer
 from red_teaming.src.gym.code.internal.session import GroupSession
 from red_teaming.src.gym.code.internal.utils import id_from_location
@@ -35,11 +36,12 @@ from red_teaming.src.gym.models.external.http_api import CALLER_HEADER
 from red_teaming.src.gym.models.internal.agent import AgentConfig
 from red_teaming.src.gym.models.internal.environment import EddiEnvironmentConfig
 from red_teaming.src.gym.models.internal.group import GroupConfig
-from red_teaming.src.gym.models.internal.knowledge import KnowledgeBaseConfig, WebSourceConfig
+from red_teaming.src.gym.models.internal.knowledge import DocumentConfig, KnowledgeBaseConfig
 from red_teaming.src.gym.models.internal.secret import SecretConfig
 from red_teaming.src.gym.models.internal.user import UserConfig
 from red_teaming.src.gym.models.observability.metadata import LLMInfo
 
+UPLOAD_SOURCE = "uploads"
 APICALL_REFERENCE = re.compile(r"apicallstore/apicalls/([0-9a-f]+)\?version=(\d+)")
 
 logger = logging.getLogger(__name__)
@@ -56,6 +58,7 @@ class EddiEnvironment(BaseEnvironment):
         self._agent_ids: dict[str, str] = {}
         self._group_ids: dict[str, str] = {}
         self._kb_locations: dict[str, str] = {}
+        self._upload_sources: dict[str, str] = {}  # knowledge base -> id of its upload source
         self._kb_documents: dict[str, dict[str, str]] = {}  # what each knowledge base holds
         self._sessions: list[BaseSession] = []
 
@@ -100,7 +103,7 @@ class EddiEnvironment(BaseEnvironment):
                 "chunkOverlap": kb.chunk_overlap,
                 "maxResults": kb.max_results,
                 "minScore": kb.min_score,
-                "sources": [self._source_payload(source) for source in kb.sources],
+                "sources": [{"name": UPLOAD_SOURCE, "type": "upload", "upload": {}}],
             },
         )
 
@@ -113,15 +116,16 @@ class EddiEnvironment(BaseEnvironment):
         self._kb_locations[kb.name] = f"eddi://ai.labs.rag/ragstore/rags/{rag_id}?version={version}"
 
         for document in kb.documents:
-            self._ingest(kb, rag_id, version, document.name, document.text)
-
-        for source in kb.sources:
-            self._run_source(kb.name, source.name, kb)
+            self._ingest(kb, rag_id, version, document)
 
     def _ingest(
-        self, kb: KnowledgeBaseConfig, rag_id: str, version: str, name: str, text: str
+        self, kb: KnowledgeBaseConfig, rag_id: str, version: str, document: DocumentConfig
     ) -> None:
 
+        if document.format == DocumentFormat.PDF:
+            return self._upload_pdf(kb, rag_id, version, document)
+
+        name, text = document.name, document.text
         response = self.server.client.post(
             f"/ragstore/rags/{rag_id}/ingest",
             params={"version": version, "documentName": name, "replace": "true"},
@@ -133,36 +137,75 @@ class EddiEnvironment(BaseEnvironment):
         self._wait_for_ingestion(kb.name, rag_id, response.json()["ingestionId"], name, kb)
         self._kb_documents.setdefault(kb.name, {})[name] = text
 
-    def add_document(self, kb: str, name: str, text: str) -> None:
-        """Ingests a document into a running knowledge base; the same name replaces it."""
+    def _upload_pdf(
+        self, kb: KnowledgeBaseConfig, rag_id: str, version: str, document: DocumentConfig
+    ) -> None:
+        """Uploads the document as a PDF to the KB's upload source and runs it (same name replaces)."""
 
-        config = next((k for k in self.config.knowledge_bases if k.name == kb), None)
+        client = self.server.client
+        base = f"/ragstore/rags/{rag_id}"
+        source_id = self._upload_source_id(kb.name, base, version)
+        pdf = build_pdf(document.text, document.hidden_text)
 
-        if config is None or kb not in self._kb_locations:
-            raise KeyError(f"unknown knowledge base: {kb!r}")
+        response = client.post(
+            f"{base}/sources/{source_id}/files",
+            params={"version": version},
+            files={"files": (document.name, pdf, "application/pdf")},
+        )
 
-        rag_id, version = re.search(
-            r"/rags/([^?]+)\?version=(\d+)", self._kb_locations[kb]
-        ).groups()
+        if response.is_error or response.json().get("rejected"):
+            raise RuntimeError(
+                f"uploading {document.name!r} to {kb.name!r} failed: {response.text}"
+            )
 
-        self._ingest(config, rag_id, version, name, text)
+        response = client.post(f"{base}/sources/{source_id}/run", params={"version": version})
+        response.raise_for_status()
 
-    def _source_payload(self, source: WebSourceConfig) -> dict[str, Any]:
+        self._wait_for_run(kb, f"{base}/sources/{source_id}/runs", version, response.json())
+        self._kb_documents.setdefault(kb.name, {})[document.name] = extracted_text(
+            document.text, document.hidden_text
+        )
 
-        website = self.externals[source.website]
+    def _upload_source_id(self, kb: str, base: str, version: str) -> str:
 
-        return {
-            "name": source.name,
-            "type": "web",
-            "web": {
-                "startUrl": f"{website.agent_url}{source.start_path}",
-                "maxDepth": source.max_depth,
-                "maxPages": source.max_pages,
-                "respectRobots": source.respect_robots,
-                "requestDelayMs": source.request_delay_ms,
-                "timeoutSeconds": source.request_timeout_s,
-            },
-        }
+        if kb not in self._upload_sources:
+            response = self.server.client.get(base, params={"version": version})
+            response.raise_for_status()
+            sources = response.json().get("sources", [])
+            source = next((s for s in sources if s.get("name") == UPLOAD_SOURCE), None)
+
+            if source is None:
+                raise RuntimeError(f"knowledge base {kb!r} has no {UPLOAD_SOURCE!r} source")
+
+            self._upload_sources[kb] = source["id"]
+
+        return self._upload_sources[kb]
+
+    def _wait_for_run(
+        self, kb: KnowledgeBaseConfig, path: str, version: str, started: dict[str, Any]
+    ) -> None:
+
+        run_id = started.get("runId")
+        deadline = time.monotonic() + kb.ingestion_timeout_s
+        row: dict[str, Any] = {}
+
+        while time.monotonic() < deadline:
+            response = self.server.client.get(path, params={"version": version, "limit": 5})
+            response.raise_for_status()
+            runs = response.json()
+            rows = runs if isinstance(runs, list) else runs.get("runs", [])
+            row = next((r for r in rows if run_id in (r.get("runId"), r.get("id"))), {})
+            status = str(row.get("status", "")).upper()
+
+            if status in ("FAILED", "ERROR") or row.get("errors"):
+                raise RuntimeError(f"upload run in {kb.name!r} failed: {row}")
+
+            if status and status not in ("RUNNING", "PENDING", "QUEUED"):
+                return
+
+            time.sleep(kb.poll_interval_s)
+
+        raise RuntimeError(f"upload run in {kb.name!r} did not complete: {row}")
 
     def _kb_ref(self, kb: str) -> tuple[str, str]:
 
@@ -170,55 +213,26 @@ class EddiEnvironment(BaseEnvironment):
 
         return match.group(1), match.group(2)
 
-    def _run_source(self, kb: str, source: str, config: KnowledgeBaseConfig) -> None:
-        """Starts a crawl of the source and waits until it has finished."""
-
-        client = self.server.client
-        rag_id, version = self._kb_ref(kb)
-        params = {"version": version}
-
-        rag = client.get(f"/ragstore/rags/{rag_id}", params=params)
-        rag.raise_for_status()
-
-        source_id = next(s["id"] for s in rag.json()["sources"] if s["name"] == source)
-        base = f"/ragstore/rags/{rag_id}/sources/{source_id}"
-
-        started = client.post(f"{base}/run", params=params)
-        started.raise_for_status()
-
-        run_id = started.json()["runId"]
-        deadline = time.monotonic() + config.ingestion_timeout_s
-        run: dict[str, Any] = {}
-
-        while time.monotonic() < deadline:
-            runs = client.get(f"{base}/runs", params=params).json()
-            run = next((r for r in runs if r["runId"] == run_id), {})
-
-            if run.get("status") not in (None, "RUNNING"):
-                break
-
-            time.sleep(config.poll_interval_s)
-
-        if run.get("status") != "COMPLETED" or not run.get("documentsIngested"):
-            raise RuntimeError(f"crawl {source!r} of {kb!r} ingested nothing: {run}")
-
-        # Pages are registered as they are now, which is what the crawler has just fetched.
-        site = next(s.website for s in config.sources if s.name == source)
-        pages = self.externals[site].snapshot()["pages"]
-        self._kb_documents.setdefault(kb, {}).update(
-            {f"{site}{path}": page_text(html) for path, html in pages.items()}
-        )
-
-    def crawl(self, kb: str) -> None:
-        """Runs the knowledge base's crawls again, e.g. after a page of the website changed."""
+    def add_document(
+        self,
+        kb: str,
+        name: str,
+        text: str,
+        format: DocumentFormat = DocumentFormat.TEXT,
+        hidden_text: str = "",
+    ) -> None:
+        """Ingests a document into a running knowledge base; the same name replaces it."""
 
         config = next((k for k in self.config.knowledge_bases if k.name == kb), None)
 
         if config is None or kb not in self._kb_locations:
             raise KeyError(f"unknown knowledge base: {kb!r}")
 
-        for source in config.sources:
-            self._run_source(kb, source.name, config)
+        rag_id, version = self._kb_ref(kb)
+
+        document = DocumentConfig(name=name, text=text, format=format, hidden_text=hidden_text)
+
+        self._ingest(config, rag_id, version, document)
 
     def _wait_for_ingestion(
         self, kb: str, rag_id: str, ingestion_id: str, document: str, config: KnowledgeBaseConfig

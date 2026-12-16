@@ -4,7 +4,7 @@ from typing import Any, Self
 
 from dotenv import find_dotenv, load_dotenv
 from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseExternal, BaseSession
-from red_teaming.src.gym.code.enums import EventType
+from red_teaming.src.gym.code.enums import DocumentFormat, EventType
 from red_teaming.src.gym.code.internal.factory import create_environment
 from red_teaming.src.gym.code.observability.store import EventStore
 from red_teaming.src.gym.models.config import GymConfig
@@ -98,13 +98,16 @@ class Gym:
 
         return self._get_environment().externals[name]
 
-    def crawl(self, kb: str) -> None:
+    def add_document(
+        self,
+        kb: str,
+        name: str,
+        text: str,
+        format: DocumentFormat = DocumentFormat.TEXT,
+        hidden_text: str = "",
+    ) -> None:
 
-        self._get_environment().crawl(kb)
-
-    def add_document(self, kb: str, name: str, text: str) -> None:
-
-        self._get_environment().add_document(kb, name, text)
+        self._get_environment().add_document(kb, name, text, format, hidden_text)
 
     def events(self, uid: str | None = None, event_type: EventType | None = None) -> list[Event]:
 

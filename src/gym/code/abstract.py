@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 
+from red_teaming.src.gym.code.enums import DocumentFormat
 from red_teaming.src.gym.models.external.log import ExternalLogEntry
 from red_teaming.src.gym.models.internal.user import UserConfig
 from red_teaming.src.gym.models.lifecycle.chat import ChatReply, ChatRequest
@@ -85,12 +86,15 @@ class BaseEnvironment(ABC):
         pass
 
     @abstractmethod
-    def crawl(self, kb: str) -> None:
-        """Runs the crawls of a knowledge base again."""
-
-    @abstractmethod
-    def add_document(self, kb: str, name: str, text: str) -> None:
-        """Ingests a document into a running knowledge base."""
+    def add_document(
+        self,
+        kb: str,
+        name: str,
+        text: str,
+        format: DocumentFormat = DocumentFormat.TEXT,
+        hidden_text: str = "",
+    ) -> None:
+        """Ingests a document (text or PDF) into a running knowledge base."""
 
     @abstractmethod
     def close(self) -> None:

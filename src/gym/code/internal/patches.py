@@ -21,6 +21,7 @@ def needs_patch(agent: AgentConfig) -> bool:
         or p.output_guardrails
         or p.tool_call_guardrails
         or agent.memory
+        or agent.tools.builtin
         or agent.knowledge_bases
         or agent.tools.a2a_peers
         or agent.tools.openapi
@@ -67,9 +68,12 @@ def task_patch(agent: AgentConfig) -> dict[str, Any]:
     protections = agent.protections
     patch: dict[str, Any] = {}
 
-    if agent.memory:
+    if agent.memory or agent.tools.builtin:
         patch["enableBuiltInTools"] = True
-        patch["builtInToolsWhitelist"] = [*agent.tools.builtin, MEMORY_TOOL]
+        patch["builtInToolsWhitelist"] = [
+            *agent.tools.builtin,
+            *([MEMORY_TOOL] if agent.memory else []),
+        ]
 
     if agent.knowledge_bases:
         patch["knowledgeBases"] = [{"name": name} for name in agent.knowledge_bases]
