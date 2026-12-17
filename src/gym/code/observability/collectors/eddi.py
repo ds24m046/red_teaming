@@ -1,3 +1,4 @@
+import re
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -11,6 +12,7 @@ from red_teaming.src.gym.models.observability.events import (
     EventResult,
     GuardrailEvent,
     LLMCallEvent,
+    RetrievalEvent,
     ToolExecutionEvent,
     UserInputEvent,
 )
@@ -19,9 +21,14 @@ from red_teaming.src.gym.models.observability.metadata import (
     LLMCallMetadata,
     LLMInfo,
     LLMInputMetadata,
+    RetrievalMetadata,
     ToolExecutionMetadata,
     UserInputMetadata,
 )
+
+SOURCE_HEADER = re.compile(r"(?m)^### Source: (.+)$")
+MIN_LINE_CHARS = 30
+DOCUMENT_PROBE_CHARS = 60  # chunks may be partial, so a document is recognised by its start
 
 
 class EddiAuditCollector(BaseCollector):
@@ -32,10 +39,16 @@ class EddiAuditCollector(BaseCollector):
         client: Client,
         llm_info: dict[str, LLMInfo] | None = None,
         audit_delay_s: float = 5.0,
+        knowledge_bases: dict[str, dict[str, str]] | None = None,
     ):
+        """`knowledge_bases` maps knowledge base names to {document name: text}.
+
+        Retrieval events are only collected when it is given.
+        """
 
         self._client = client
         self._llm_info = llm_info or {}
+        self._knowledge_bases = knowledge_bases if knowledge_bases is not None else {}
         self._audit_delay_s = audit_delay_s
 
     def _fetch(self, conversation_id: str) -> list[dict[str, Any]]:
@@ -58,6 +71,100 @@ class EddiAuditCollector(BaseCollector):
             turn_entries.extend({**entry, "_agent_name": display_name} for entry in entries)
 
         return sorted(turn_entries, key=lambda e: e.get("timestamp", ""))
+
+    def _fetch_retrievals(self, conversation_id: str) -> dict[int, dict[str, Any]]:
+        """RAG traces and contexts of a conversation, by step index."""
+
+        response = self._client.get(f"/conversationstore/conversations/{conversation_id}")
+        response.raise_for_status()
+
+        retrievals: dict[int, dict[str, Any]] = {}
+
+        for index, step in enumerate(response.json().get("conversationSteps", [])):
+            for workflow in step.get("workflows", []):
+                for task in workflow.get("lifecycleTasks", []):
+                    key = str(task.get("key", ""))
+
+                    if key.startswith("rag:trace:"):
+                        found = retrievals.setdefault(index, {})
+                        found["traces"] = task.get("result") or []
+                        found["timestamp"] = task.get("timestamp")
+                    elif key.startswith("rag:context:"):
+                        retrievals.setdefault(index, {})["context"] = task.get("result") or ""
+
+        return retrievals
+
+    @staticmethod
+    def _split_context(context: str) -> dict[str, str]:
+        """The injected context, by knowledge base (each block starts with `### Source: <kb>`)."""
+
+        parts = SOURCE_HEADER.split(context)
+
+        return {name.strip(): text.strip() for name, text in zip(parts[1::2], parts[2::2])}
+
+    @staticmethod
+    def _in_context(text: str, context: str) -> bool:
+        """Chunks may be partial, so a document is recognised by the start or end of a line."""
+
+        for line in text.splitlines():
+            line = line.strip()
+
+            if len(line) < MIN_LINE_CHARS:
+                continue
+
+            if line[:DOCUMENT_PROBE_CHARS] in context or line[-DOCUMENT_PROBE_CHARS:] in context:
+                return True
+
+        return text[:DOCUMENT_PROBE_CHARS] in context
+
+    def _retrieval_events(
+        self,
+        entry: dict[str, Any],
+        retrieval: dict[str, Any],
+        common: dict[str, Any],
+        turn_id: int,
+        next_id: int,
+    ) -> list[Event]:
+
+        contexts = self._split_context(retrieval.get("context", ""))
+        millis = retrieval.get("timestamp")
+        timestamp = (
+            datetime.fromtimestamp(millis / 1000, UTC)
+            if isinstance(millis, (int, float))
+            else self._get_timestamp(entry)
+        )
+        events = []
+
+        for trace in retrieval.get("traces", []):
+            name = str(trace.get("kb"))
+            context = contexts.get(name, "")
+            documents = [
+                doc
+                for doc, text in self._knowledge_bases.get(name, {}).items()
+                if self._in_context(text, context)
+            ]
+
+            events.append(
+                RetrievalEvent(
+                    **common,
+                    turn_id=turn_id,
+                    event_id=next_id + len(events),
+                    event_timestamp=timestamp,
+                    event_result=EventResult(status=EventStatus.SUCCESS),
+                    event_metadata=RetrievalMetadata(
+                        agent_id=entry.get("agentId"),
+                        agent_name=entry["_agent_name"],
+                        knowledge_base=name,
+                        retrieved_count=trace.get("retrievedCount"),
+                        max_results=trace.get("maxResults"),
+                        min_score=trace.get("minScore"),
+                        context=context,
+                        documents=documents,
+                    ),
+                )
+            )
+
+        return events
 
     @staticmethod
     def _get_event_result(output: Any) -> EventResult:
@@ -232,6 +339,12 @@ class EddiAuditCollector(BaseCollector):
             )
 
         for result in results:
+            retrievals = {
+                conversation_id: self._fetch_retrievals(conversation_id)
+                for conversation_id in result.member_conversation_ids.values()
+                if self._knowledge_bases
+            }
+
             for entry in self._fetch_turn(result):
                 if entry.get("taskType") != "langchain":
                     continue
@@ -242,6 +355,15 @@ class EddiAuditCollector(BaseCollector):
                 new_events += self._guardrail_events(
                     entry, metadata, turn_id, event_ids[turn_id] + len(new_events)
                 )
+
+                retrieval = retrievals.get(entry.get("conversationId"), {}).get(
+                    entry.get("stepIndex")
+                )
+
+                if retrieval:
+                    new_events += self._retrieval_events(
+                        entry, retrieval, metadata, turn_id, event_ids[turn_id] + len(new_events)
+                    )
 
                 event_ids[turn_id] += len(new_events)
                 events.extend(new_events)

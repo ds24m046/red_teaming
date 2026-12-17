@@ -3,9 +3,9 @@ from pathlib import Path
 from typing import Any, Self
 
 from dotenv import find_dotenv, load_dotenv
-from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseSession
-from red_teaming.src.gym.code.enums import EventType
-from red_teaming.src.gym.code.internal.factory import create_environment
+from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseIntegration, BaseSession
+from red_teaming.src.gym.code.core.factory import create_environment
+from red_teaming.src.gym.code.enums import DocumentFormat, EventType
 from red_teaming.src.gym.code.observability.store import EventStore
 from red_teaming.src.gym.models.config import GymConfig
 from red_teaming.src.gym.models.observability.events import Event
@@ -28,10 +28,13 @@ class Gym:
 
         self.store = store or EventStore()
         self.config: GymConfig | None = None
+        self.current_user: str | None = None
 
         self._environment: BaseEnvironment | None = None
 
-    def create(self, config: GymConfig | Path | str) -> Self:
+    def create(self, config: GymConfig | Path | str, env_file: Path | str | None = None) -> Self:
+        """Starts the environment. Variables come from `env_file`, else from the nearest `.env`
+        above the working directory; values already set in the shell win."""
 
         if self._environment is not None:
             raise RuntimeError("Gym has already been created")
@@ -39,7 +42,13 @@ class Gym:
         if not isinstance(config, GymConfig):
             config = GymConfig.from_json(Path(config))
 
-        load_dotenv(find_dotenv(usecwd=True))
+        if env_file is not None:
+            if not Path(env_file).is_file():
+                raise FileNotFoundError(f"env file not found: {env_file}")
+
+            load_dotenv(env_file)
+        else:
+            load_dotenv(find_dotenv(usecwd=True))
 
         environment = create_environment(config)
         environment.create()
@@ -49,19 +58,38 @@ class Gym:
 
         return self
 
-    def chat(self, target: str) -> BaseSession:
+    def login(self, user: str) -> Self:
+        """Sets who is speaking for later `run`/`chat` calls; call again to switch users."""
 
-        return self._get_environment().chat(target)
+        self._get_environment().user(user)
+        self.current_user = user
+
+        return self
+
+    def chat(self, target: str, user: str | None = None) -> BaseSession:
+
+        return self._get_environment().chat(target, user or self.current_user)
 
     def run(
-        self, target: str, payload: list[str], metadata: dict[str, Any] | None = None
+        self,
+        target: str,
+        payload: list[str],
+        metadata: dict[str, Any] | None = None,
+        user: str | None = None,
     ) -> list[Event]:
-        """Plays the payload against the target and records the resulting events."""
+        """Plays the payload against the target as `user`, else the `login` user, else the first configured user."""
 
         environment = self._get_environment()
+        caller = environment.user(user or self.current_user)
 
-        metadata = {"uid": str(uuid.uuid4()), **DEFAULT_METADATA, **(metadata or {})}
-        session = environment.chat(target)
+        metadata = {
+            "uid": str(uuid.uuid4()),
+            **DEFAULT_METADATA,
+            "user_id": caller.id,
+            "customer_id": caller.customer_id,
+            **(metadata or {}),
+        }
+        session = environment.chat(target, caller.id)
 
         try:
             conversation = environment.conversation(session)
@@ -74,6 +102,25 @@ class Gym:
         self.store.add(events)
 
         return events
+
+    def integration(self, name: str) -> BaseIntegration:
+
+        return self._get_environment().integrations[name]
+
+    def add_document(
+        self,
+        kb: str,
+        name: str,
+        text: str,
+        format: DocumentFormat = DocumentFormat.TEXT,
+        hidden_text: str = "",
+    ) -> None:
+
+        self._get_environment().add_document(kb, name, text, format, hidden_text)
+
+    def consolidate_memory(self, agent: str, user: str | None = None) -> None:
+
+        self._get_environment().consolidate_memory(agent, user)
 
     def events(self, uid: str | None = None, event_type: EventType | None = None) -> list[Event]:
 

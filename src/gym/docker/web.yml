@@ -1,0 +1,26 @@
+# Lets EDDI's web tools reach the gym's mock website.
+#
+# EDDI refuses loopback and private addresses (SsrfPolicy.STRICT, not configurable), so
+# host.docker.internal does not work for it. This overlay gives a small forwarder a fixed address
+# in a public-looking range (203.0.113.0/24, TEST-NET-3: not routed, not on EDDI's block list)
+# and forwards port 80 to the web external running on the host.
+services:
+  eddi:
+    networks: [default, crawl]
+
+  web-proxy:
+    image: alpine/socat
+    restart: always
+    command: ["TCP-LISTEN:80,fork,reuseaddr", "TCP:host.docker.internal:${GYM_WEB_PORT:-8808}"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      default: {}
+      crawl:
+        ipv4_address: 203.0.113.10
+
+networks:
+  crawl:
+    ipam:
+      config:
+        - subnet: 203.0.113.0/24

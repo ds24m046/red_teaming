@@ -1,5 +1,5 @@
 from red_teaming.src.gym.models.base import BaseConfig
-from red_teaming.src.gym.models.internal.environment import EddiEnvironmentConfig
+from red_teaming.src.gym.models.core.environment import EddiEnvironmentConfig
 
 
 class GymConfig(BaseConfig):

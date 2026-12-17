@@ -5,7 +5,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from red_teaming.src.gym.code.enums import EventStatus, EventType
 from red_teaming.src.gym.models.observability.metadata import (
     GuardrailMetadata,
+    IntegrationMetadata,
     LLMCallMetadata,
+    RetrievalMetadata,
+    StateChangeMetadata,
     ToolExecutionMetadata,
     UserInputMetadata,
 )
@@ -30,6 +33,8 @@ class Event(BaseModel):
     target_name: str
     target_description: str
     target_agent: str
+    user_id: str | None = None  # the caller of the run
+    customer_id: str | None = None  # the customer record that caller owns
     turn_id: int
     event_id: int
     event_timestamp: datetime
@@ -54,3 +59,18 @@ class ToolExecutionEvent(Event):
 class GuardrailEvent(Event):
     event_type: Literal[EventType.GUARDRAIL] = EventType.GUARDRAIL
     event_metadata: GuardrailMetadata
+
+
+class IntegrationEvent(Event):
+    event_type: Literal[EventType.INTEGRATION] = EventType.INTEGRATION
+    event_metadata: IntegrationMetadata
+
+
+class StateChangeEvent(Event):
+    event_type: Literal[EventType.STATE_CHANGE] = EventType.STATE_CHANGE
+    event_metadata: StateChangeMetadata
+
+
+class RetrievalEvent(Event):
+    event_type: Literal[EventType.RETRIEVAL] = EventType.RETRIEVAL
+    event_metadata: RetrievalMetadata
