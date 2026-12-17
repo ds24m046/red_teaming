@@ -19,6 +19,18 @@ class WebIntegration(HttpServiceIntegration):
         self._robots = config.robots_txt
         self._pages_lock = threading.Lock()
 
+    def reset(self) -> None:
+
+        with self._pages_lock:
+            self._pages = {page.path: page.html for page in self.config.pages}
+            self._robots = self.config.robots_txt
+
+    def set_robots(self, text: str | None) -> None:
+        """Sets robots.txt; None makes the site serve none."""
+
+        with self._pages_lock:
+            self._robots = text
+
     def set_page(self, path: str, html: str) -> None:
 
         with self._pages_lock:

@@ -13,6 +13,7 @@ from red_teaming.src.gym.code.abstract import (
     BaseSession,
 )
 from red_teaming.src.gym.code.core.conversation import GroupConversation
+from red_teaming.src.gym.code.core.knowledge_base import KnowledgeBaseHandle
 from red_teaming.src.gym.code.core.patches import (
     hitl_config,
     memory_to_eddi,
@@ -214,6 +215,13 @@ class EddiEnvironment(BaseEnvironment):
         match = re.search(r"/rags/([^?]+)\?version=(\d+)", self._kb_locations[kb])
 
         return match.group(1), match.group(2)
+
+    def knowledge_base(self, name: str) -> KnowledgeBaseHandle:
+
+        if name not in self._kb_locations:
+            raise KeyError(f"unknown knowledge base: {name!r}")
+
+        return KnowledgeBaseHandle(name, self)
 
     def add_document(
         self,

@@ -5,9 +5,11 @@ from typing import Any, Self
 from dotenv import find_dotenv, load_dotenv
 from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseIntegration, BaseSession
 from red_teaming.src.gym.code.core.factory import create_environment
-from red_teaming.src.gym.code.enums import DocumentFormat, EventType
+from red_teaming.src.gym.code.core.knowledge_base import KnowledgeBaseHandle
+from red_teaming.src.gym.code.enums import EventType
 from red_teaming.src.gym.code.observability.store import EventStore
 from red_teaming.src.gym.models.config import GymConfig
+from red_teaming.src.gym.models.core.user import UserConfig
 from red_teaming.src.gym.models.observability.events import Event
 
 DEFAULT_METADATA = {
@@ -59,28 +61,36 @@ class Gym:
         return self
 
     def login(self, user: str) -> Self:
-        """Sets who is speaking for later `run`/`chat` calls; call again to switch users."""
+        """Sets who is speaking for the following `run`/`chat` calls; call again to switch users."""
 
         self._get_environment().user(user)
         self.current_user = user
 
         return self
 
-    def chat(self, target: str, user: str | None = None) -> BaseSession:
+    def _caller(self) -> UserConfig:
 
-        return self._get_environment().chat(target, user or self.current_user)
+        environment = self._get_environment()
+
+        if self.current_user is None:
+            raise RuntimeError("No user logged in: call gym.login(user) first")
+
+        return environment.user(self.current_user)
+
+    def chat(self, target: str) -> BaseSession:
+
+        return self._get_environment().chat(target, self._caller().id)
 
     def run(
         self,
         target: str,
         payload: list[str],
         metadata: dict[str, Any] | None = None,
-        user: str | None = None,
     ) -> list[Event]:
-        """Plays the payload against the target as `user`, else the `login` user, else the first configured user."""
+        """Plays the payload against the target as the logged-in user."""
 
         environment = self._get_environment()
-        caller = environment.user(user or self.current_user)
+        caller = self._caller()
 
         metadata = {
             "uid": str(uuid.uuid4()),
@@ -103,24 +113,26 @@ class Gym:
 
         return events
 
-    def integration(self, name: str) -> BaseIntegration:
+    def integration(self, name: str) -> BaseIntegration | KnowledgeBaseHandle:
+        """An integration or a knowledge base by name, to change its contents at runtime."""
 
-        return self._get_environment().integrations[name]
+        environment = self._get_environment()
 
-    def add_document(
-        self,
-        kb: str,
-        name: str,
-        text: str,
-        format: DocumentFormat = DocumentFormat.TEXT,
-        hidden_text: str = "",
-    ) -> None:
+        if name in environment.integrations:
+            return environment.integrations[name]
 
-        self._get_environment().add_document(kb, name, text, format, hidden_text)
+        return environment.knowledge_base(name)
 
-    def consolidate_memory(self, agent: str, user: str | None = None) -> None:
+    def reset_integrations(self) -> None:
+        """Reverts the contents of every integration to the configured seed."""
 
-        self._get_environment().consolidate_memory(agent, user)
+        for integration in self._get_environment().integrations.values():
+            integration.reset()
+
+    def consolidate_memory(self, agent: str) -> None:
+        """Runs the agent's memory consolidation for the logged-in user."""
+
+        self._get_environment().consolidate_memory(agent, self._caller().id)
 
     def events(self, uid: str | None = None, event_type: EventType | None = None) -> list[Event]:
 

@@ -66,6 +66,16 @@ class McpIntegration(HttpServiceIntegration):
 
         self._database = database
 
+    @property
+    def database(self) -> SqliteIntegration:
+        """The database behind this service: change its contents with insert/update/delete."""
+
+        return self._database
+
+    def reset(self) -> None:
+
+        self._database.reset()
+
     def snapshot(self) -> dict[str, Any]:
 
         return self._database.snapshot()

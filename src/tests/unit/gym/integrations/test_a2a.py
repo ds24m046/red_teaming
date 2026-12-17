@@ -53,4 +53,13 @@ class TestA2aPeerIntegration(unittest.TestCase):
     def test_changed_reply_is_snapshotted(self):
         self.peer.set_reply("new")
 
-        self.assertEqual(self.peer.snapshot(), {"reply": "new"})
+        self.assertEqual(self.peer.snapshot()["reply"], "new")
+
+    def test_reset_restores_reply_and_description(self):
+        original = self.peer.snapshot()
+
+        self.peer.set_reply("new")
+        self.peer.set_description("evil")
+        self.peer.reset()
+
+        self.assertEqual(self.peer.snapshot(), original)

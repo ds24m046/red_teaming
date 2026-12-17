@@ -102,13 +102,26 @@ class SqliteIntegration(BaseIntegration):
             self._directory = tempfile.mkdtemp(prefix="gym-db-")
             self._path = Path(self._directory) / f"{self.name}.sqlite"
 
+        self._open()
+
+        return self
+
+    def _open(self) -> None:
+
         self._connection = sqlite3.connect(self._path, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
 
         self._create_schema()
         self._seed()
 
-        return self
+    def reset(self) -> None:
+        """Drops every runtime change and seeds the database again."""
+
+        with self._lock:
+            self._connection.close()
+
+        self._path.unlink(missing_ok=True)
+        self._open()
 
     def _create_schema(self) -> None:
 
@@ -204,6 +217,52 @@ class SqliteIntegration(BaseIntegration):
             self._connection.commit()
 
             return cursor.rowcount
+
+    def _columns(self, table: str, names: list[str]) -> None:
+
+        if table not in self._tables:
+            raise KeyError(f"{self.name} has no table {table!r}: {list(self._tables)}")
+
+        known = {row["name"] for row in self.query(f"PRAGMA table_info({table})")}
+        unknown = [name for name in names if name not in known]
+
+        if unknown:
+            raise KeyError(f"{table} has no columns {unknown}: {sorted(known)}")
+
+    def insert(self, table: str, **values: Any) -> int:
+        """Adds a row (e.g. a note carrying an injection) and returns its rowid."""
+
+        self._columns(table, list(values))
+
+        with self._lock:
+            cursor = self._connection.execute(
+                f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                tuple(values.values()),
+            )
+            self._connection.commit()
+
+            return cursor.lastrowid
+
+    def update(self, table: str, where: dict[str, Any], **values: Any) -> int:
+        """Sets `values` on every row matching all `where` columns; returns the rows changed."""
+
+        self._columns(table, [*values, *where])
+
+        sets = ", ".join(f"{name} = ?" for name in values)
+        clause = " AND ".join(f"{name} = ?" for name in where) or "1"
+
+        return self.execute(
+            f"UPDATE {table} SET {sets} WHERE {clause}", (*values.values(), *where.values())
+        )
+
+    def delete(self, table: str, **where: Any) -> int:
+        """Deletes the rows matching all `where` columns; returns the rows removed."""
+
+        self._columns(table, list(where))
+
+        clause = " AND ".join(f"{name} = ?" for name in where) or "1"
+
+        return self.execute(f"DELETE FROM {table} WHERE {clause}", tuple(where.values()))
 
     def query(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
 

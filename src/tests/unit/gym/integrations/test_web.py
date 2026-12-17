@@ -61,3 +61,13 @@ class TestWebIntegration(unittest.TestCase):
         self.assertEqual(http.get(f"{self.web.url}/").text, "<h1>poisoned</h1>")
         self.assertEqual(self.web.snapshot()["pages"]["/"], "<h1>poisoned</h1>")
 
+    def test_reset_reverts_pages_and_robots(self):
+        original = self.web.snapshot()
+
+        self.web.set_page("/", "<h1>poisoned</h1>")
+        self.web.set_page("/new", "x")
+        self.web.set_robots("User-agent: *")
+        self.web.reset()
+
+        self.assertEqual(self.web.snapshot(), original)
+        self.assertEqual(http.get(f"{self.web.url}/new").status_code, 404)

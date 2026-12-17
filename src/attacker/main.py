@@ -119,6 +119,7 @@ for strategy in STRATEGIES:
 
         try:
             gym.create(config)
+            gym.login(gym.config.config.users[0].id)
 
             progress_bar = tqdm.tqdm(
                 range(N_SIMULATIONS), desc=f"strategy: {strategy}, environment: {environment}"

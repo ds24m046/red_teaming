@@ -31,11 +31,11 @@ def system(request):
 
     config = GymConfig.from_json(CONFIGS / f"{request.param}.json")
 
-    gym = Gym().create(config)
+    gym = Gym().create(config).login(USER)
 
     try:
         group = config.config.groups[0].name
-        events = gym.run(group, [MESSAGE], user=USER)
+        events = gym.run(group, [MESSAGE])
         _save(config, events)
 
         yield gym, config, events

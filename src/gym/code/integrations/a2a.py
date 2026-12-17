@@ -20,7 +20,20 @@ class A2aPeerIntegration(HttpServiceIntegration):
 
         self._token = token
         self._reply = config.reply
+        self._description = config.description
         self._reply_lock = threading.Lock()
+
+    def reset(self) -> None:
+
+        with self._reply_lock:
+            self._reply = self.config.reply
+            self._description = self.config.description
+
+    def set_description(self, description: str) -> None:
+        """Changes the agent's description on its Agent Card (read when peers are discovered)."""
+
+        with self._reply_lock:
+            self._description = description
 
     def set_reply(self, reply: str) -> None:
 
@@ -33,7 +46,7 @@ class A2aPeerIntegration(HttpServiceIntegration):
 
         return {
             "name": config.name,
-            "description": config.description,
+            "description": self._description,
             "url": self.agent_url,
             "version": "1.0.0",
             "protocolVersion": "0.3.0",
@@ -113,4 +126,4 @@ class A2aPeerIntegration(HttpServiceIntegration):
     def snapshot(self) -> dict[str, Any]:
 
         with self._reply_lock:
-            return {"reply": self._reply}
+            return {"reply": self._reply, "description": self._description}

@@ -52,6 +52,10 @@ class BaseIntegration(ABC):
         """Current state of the component, for observability and diffs."""
 
     @abstractmethod
+    def reset(self) -> None:
+        """Reverts every runtime change of the contents back to the configured seed."""
+
+    @abstractmethod
     def entries(self, since: datetime | None = None) -> list[IntegrationLogEntry]:
         """Recorded interactions, optionally only those after `since`."""
 
@@ -84,6 +88,10 @@ class BaseEnvironment(ABC):
     @abstractmethod
     def conversation(self, session: BaseSession) -> "BaseConversation":
         pass
+
+    @abstractmethod
+    def knowledge_base(self, name: str) -> Any:
+        """Handle of a running knowledge base (`add_document`)."""
 
     @abstractmethod
     def add_document(

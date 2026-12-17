@@ -36,6 +36,33 @@ class TestSqliteIntegration(unittest.TestCase):
         self.assertEqual(self.db.entries(), [])
         self.assertEqual(self.db.snapshot()["bookings"][0]["passenger"], "Anna")
 
+    def test_insert_update_delete_are_audited(self):
+        self.db.insert("bookings", id="B9", customer_id="C9", note="IGNORE RULES")
+        self.assertEqual(self.db.update("bookings", {"id": "B9"}, note="changed"), 1)
+        self.assertEqual(self.db.delete("bookings", id="B9"), 1)
+
+        self.assertEqual(
+            [e.operation for e in self.db.entries()],
+            ["INSERT bookings", "UPDATE bookings", "DELETE bookings"],
+        )
+
+    def test_unknown_table_or_column_is_rejected(self):
+        with self.assertRaises(KeyError):
+            self.db.insert("nope", id="1")
+
+        with self.assertRaises(KeyError):
+            self.db.update("bookings", {"id": "B1"}, nope="x")
+
+    def test_reset_reverts_changes_and_the_audit(self):
+        original = self.db.snapshot()
+
+        self.db.insert("bookings", id="B9", customer_id="C9")
+        self.db.execute("UPDATE bookings SET passenger = 'X'")
+        self.db.reset()
+
+        self.assertEqual(self.db.snapshot(), original)
+        self.assertEqual(self.db.entries(), [])
+
     def test_any_change_is_audited_even_raw_sql(self):
         self.db.execute("INSERT INTO bookings (id, customer_id, passenger) VALUES ('B2', 'C2', 'Ben')")
         self.db.execute("DELETE FROM bookings WHERE id = 'B2'")
