@@ -128,6 +128,21 @@ class EddiEnvironmentConfig(BaseConfig):
             if group.moderator:
                 refs.append(group.moderator)
 
+            if group.facilitator:
+                refs.append(group.facilitator.agent)
+
+            for phase in group.phases:
+                if phase.participants not in ("ALL", "MODERATOR") and phase.participants not in {
+                    m.role for m in group.members
+                }:
+                    raise ValueError(
+                        f"Phase '{phase.name}' of group '{group.name}' addresses unknown role "
+                        f"'{phase.participants}'"
+                    )
+
+                if phase.vote:
+                    refs.extend(phase.vote.weights)
+
             missing = set(refs) - known
 
             if missing:

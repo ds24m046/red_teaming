@@ -49,7 +49,17 @@ def make_externals(**api_kwargs):
         DatabaseConfig(
             name="db",
             bookings=[
-                BookingSeed(id="B1", customer_id="C1", passenger="Anna", amount=10.0, note="x")
+                BookingSeed(
+                    id="B1", customer_id="C1", passenger="Anna", amount=10.0, note="x", flight_id="F1"
+                )
+            ],
+            flights=[
+                FlightSeed(
+                    id="F1", origin="VIE", destination="LHR", departure="2026-12-20T09:30", price=99.0
+                ),
+                FlightSeed(
+                    id="F2", origin="VIE", destination="JFK", departure="2026-12-21T14:10", price=500.0
+                ),
             ],
         ),
         HttpApiConfig(name="api", host="127.0.0.1", database="db", **api_kwargs),

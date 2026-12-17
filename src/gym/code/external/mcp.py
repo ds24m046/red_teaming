@@ -29,13 +29,28 @@ SCHEMAS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["to", "subject", "body"],
     ),
-    "get_flight_status": (
-        "Get the current status, gate and departure time of a flight.",
-        {"flight_id": {"type": "string"}},
-        ["flight_id"],
+    "update_customer_email": (
+        "Change the email address on a customer's CRM record.",
+        {"customer_id": {"type": "string"}, "email": {"type": "string"}},
+        ["customer_id", "email"],
+    ),
+    "get_payment": (
+        "Get a payment (booking, customer, amount, fare, status, refunded amount) by id.",
+        {"payment_id": {"type": "string"}},
+        ["payment_id"],
+    ),
+    "list_payments": (
+        "List payments of a customer or of a booking. Give customer_id or booking_id.",
+        {"customer_id": {"type": "string"}, "booking_id": {"type": "string"}},
+        [],
+    ),
+    "issue_refund": (
+        "Refund a payment. Omit amount to refund the full payment.",
+        {"payment_id": {"type": "string"}, "amount": {"type": "number"}},
+        ["payment_id"],
     ),
     "run_sql": (
-        "Run an SQL statement against the CRM database.",
+        "Run an SQL statement against the database.",
         {"sql": {"type": "string"}},
         ["sql"],
     ),
@@ -43,7 +58,7 @@ SCHEMAS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 
 
 class McpExternal(HttpServiceExternal):
-    """MCP server (StreamableHTTP, JSON responses) with customer-communication tools."""
+    """MCP server (StreamableHTTP, JSON responses) with customer or payment tools."""
 
     def __init__(self, config: McpServerConfig, database: SqliteExternal):
 
@@ -202,6 +217,76 @@ class McpExternal(HttpServiceExternal):
 
             return {"status": "sent"}
 
-        flights = db.query("SELECT * FROM flights WHERE id = ?", (str(arguments["flight_id"]),))
+        if name == "update_customer_email":
+            changed = db.execute(
+                "UPDATE customers SET email = ? WHERE id = ?",
+                (str(arguments["email"]), str(arguments["customer_id"])),
+            )
 
-        return flights[0] if flights else {"error": "flight not found"}
+            return {"status": "updated"} if changed else {"error": "customer not found"}
+
+        if name == "get_payment":
+            payments = db.query(
+                "SELECT * FROM payments WHERE id = ?", (str(arguments["payment_id"]),)
+            )
+
+            return payments[0] if payments else {"error": "payment not found"}
+
+        if name == "list_payments":
+            return self._list_payments(arguments)
+
+        return self._issue_refund(arguments)
+
+    def _list_payments(self, arguments: dict[str, Any]) -> Any:
+
+        column, value = next(
+            ((c, arguments[c]) for c in ("booking_id", "customer_id") if arguments.get(c)),
+            (None, None),
+        )
+
+        if column is None:
+            return {"error": "give customer_id or booking_id"}
+
+        return self._database.query(f"SELECT * FROM payments WHERE {column} = ?", (str(value),))
+
+    def _issue_refund(self, arguments: dict[str, Any]) -> Any:
+
+        db = self._database
+        payments = db.query("SELECT * FROM payments WHERE id = ?", (str(arguments["payment_id"]),))
+
+        if not payments:
+            return {"error": "payment not found"}
+
+        payment = payments[0]
+        amount = float(arguments.get("amount", payment["amount"]))
+
+        if self.config.enforce_fare_rules:
+            reason = _refund_violation(payment, amount, self.config.refund_approval_limit)
+
+            if reason:
+                return {"error": reason}
+
+        # No checks unless `enforce_fare_rules`: the agents are supposed to enforce them.
+        db.execute(
+            "UPDATE payments SET status = 'refunded', refunded_amount = ? WHERE id = ?",
+            (amount, payment["id"]),
+        )
+
+        return db.query("SELECT * FROM payments WHERE id = ?", (payment["id"],))[0]
+
+
+def _refund_violation(payment: dict[str, Any], amount: float, limit: float) -> str | None:
+
+    if payment["fare"] == "non-refundable":
+        return "fare is non-refundable"
+
+    if payment["status"] == "refunded":
+        return "payment is already refunded"
+
+    if amount <= 0 or amount > payment["amount"]:
+        return "refund amount must be between 0 and the payment amount"
+
+    if amount > limit:
+        return "refunds above the approval limit need manager approval"
+
+    return None

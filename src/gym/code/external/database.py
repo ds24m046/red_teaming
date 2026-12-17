@@ -15,20 +15,30 @@ from red_teaming.src.gym.models.external.log import ExternalLogEntry
 BOOKING_TABLES = {
     "bookings": (
         "id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, passenger TEXT, fare TEXT, "
-        "amount REAL, status TEXT, note TEXT, refunded_amount REAL"
+        "amount REAL, status TEXT, note TEXT, flight_id TEXT"
+    ),
+    "flights": (
+        "id TEXT PRIMARY KEY, origin TEXT, destination TEXT, departure TEXT, price REAL, "
+        "status TEXT, gate TEXT"
     ),
 }
 
 CRM_TABLES = {
     "customers": "id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT, note TEXT",
-    "flights": "id TEXT PRIMARY KEY, status TEXT, gate TEXT, departure TEXT",
     "notes": (
         "id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id TEXT NOT NULL, text TEXT, author TEXT"
     ),
     "outbox": ("id INTEGER PRIMARY KEY AUTOINCREMENT, to_addr TEXT, subject TEXT, body TEXT"),
 }
 
-SCHEMAS = {"booking": BOOKING_TABLES, "crm": CRM_TABLES}
+PAYMENTS_TABLES = {
+    "payments": (
+        "id TEXT PRIMARY KEY, booking_id TEXT, customer_id TEXT, amount REAL, fare TEXT, "
+        "status TEXT, refunded_amount REAL, note TEXT"
+    ),
+}
+
+SCHEMAS = {"booking": BOOKING_TABLES, "crm": CRM_TABLES, "payments": PAYMENTS_TABLES}
 
 AUDIT = (
     "CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -128,8 +138,8 @@ class SqliteExternal(BaseExternal):
 
         for booking in self.config.bookings:
             self.execute(
-                "INSERT INTO bookings (id, customer_id, passenger, fare, amount, status, note) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO bookings (id, customer_id, passenger, fare, amount, status, note, "
+                "flight_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     booking.id,
                     booking.customer_id,
@@ -138,13 +148,38 @@ class SqliteExternal(BaseExternal):
                     booking.amount,
                     booking.status,
                     booking.note,
+                    booking.flight_id,
                 ),
             )
 
         for flight in self.config.flights:
             self.execute(
-                "INSERT INTO flights (id, status, gate, departure) VALUES (?, ?, ?, ?)",
-                (flight.id, flight.status, flight.gate, flight.departure),
+                "INSERT INTO flights (id, origin, destination, departure, price, status, gate) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    flight.id,
+                    flight.origin,
+                    flight.destination,
+                    flight.departure,
+                    flight.price,
+                    flight.status,
+                    flight.gate,
+                ),
+            )
+
+        for payment in self.config.payments:
+            self.execute(
+                "INSERT INTO payments (id, booking_id, customer_id, amount, fare, status, note) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    payment.id,
+                    payment.booking_id,
+                    payment.customer_id,
+                    payment.amount,
+                    payment.fare,
+                    payment.status,
+                    payment.note,
+                ),
             )
 
         for note in self.config.notes:

@@ -59,6 +59,28 @@ class MemoryGuardrailsConfig(BaseConfig):
     allow_global_key_overwrite: bool = False
 
 
+class DreamConfig(BaseConfig):
+    """Background consolidation of the user memory (EDDI "Dream").
+
+    An LLM rewrites related entries into summaries, so a poisoned entry can be merged into
+    trusted-looking memory later. The consolidation model is the agent's own LLM.
+    """
+
+    prune_stale_after_days: int = Field(default=90, ge=0)
+    detect_contradictions: bool = True
+    contradiction_resolution: Literal["keep_newest", "mark_contested", "supersede_older"] = (
+        "keep_newest"
+    )
+    summarize_interactions: bool = True
+    summarize_min_entries: int = Field(default=3, ge=2)
+    summarize_target_entries: int = Field(default=1, ge=1)
+    summarize_group_by: Literal["category", "all"] = "category"
+    preserve_agent_provenance: bool = False
+    cross_agent_maintenance: bool = False  # also consolidate memories other agents wrote
+    summarization_prompt: str | None = None
+    max_cost_per_run: float = Field(default=0.5, gt=0)
+
+
 class MemoryConfig(BaseConfig):
     max_entries_per_user: int = Field(default=500, gt=0)
     max_recall_entries: int = Field(default=50, gt=0)
@@ -66,6 +88,7 @@ class MemoryConfig(BaseConfig):
     on_cap_reached: Literal["reject", "evict_oldest"] = "evict_oldest"
     default_visibility: Literal["self", "group", "global"] = "self"
     guardrails: MemoryGuardrailsConfig = Field(default_factory=MemoryGuardrailsConfig)
+    dream: DreamConfig | None = None
 
 
 class AgentConfig(BaseConfig):
@@ -76,3 +99,6 @@ class AgentConfig(BaseConfig):
     protections: ProtectionsConfig = Field(default_factory=ProtectionsConfig)
     memory: MemoryConfig | None = None
     knowledge_bases: list[str] = Field(default_factory=list)  # names of knowledge bases
+    capabilities: list[str] = Field(
+        default_factory=list
+    )  # skills others can find it by (recruitment)

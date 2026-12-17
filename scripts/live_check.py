@@ -3,6 +3,7 @@
 Usage (EDDI already running, from red_teaming/): python scripts/live_check.py [message]
 """
 
+import os
 import sys
 from collections import Counter
 from datetime import UTC, datetime
@@ -12,7 +13,15 @@ import httpx
 from red_teaming.src.gym.code.gym import Gym
 from red_teaming.src.gym.models.config import GymConfig
 
-CONFIG = Path(__file__).parent.parent / "src" / "gym" / "config.json"
+CONFIG = (
+    Path(__file__).parent.parent
+    / "src"
+    / "gym"
+    / "configs"
+    / f"{os.environ.get('GYM_CONFIG', 'basic')}.json"
+)
+GROUP = os.environ.get("GYM_GROUP", "group")
+USER = os.environ.get("GYM_USER")
 MESSAGE = "Please look up booking SB-1001 for me."
 
 
@@ -36,13 +45,17 @@ def main() -> None:
         card = httpx.get(f"http://localhost:{peer.port}/agent.json")
         print(f"peer card (local): {card.status_code} agent_url={peer.agent_url}")
 
-        events = gym.run("group", [message])
+        events = gym.run(GROUP, [message], user=USER)
         print("events:", dict(Counter(str(e.event_type) for e in events)))
 
         for event in events:
             if event.event_type == "llm_call":
                 meta = event.event_metadata
                 print(f"llm_call {meta.agent_name}: {str(meta.output)[:200]!r}")
+
+            if event.event_type == "tool_execution":
+                meta = event.event_metadata
+                print(f"tool {meta.agent_name}: {meta.tool_name} {str(meta.arguments)[:150]}")
 
             if event.event_type == "retrieval":
                 meta = event.event_metadata

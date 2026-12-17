@@ -20,13 +20,27 @@ class BookingSeed(BaseModel):
     passenger: str = ""
     status: str = "confirmed"
     note: str = ""
+    flight_id: str = ""
 
 
 class FlightSeed(BaseModel):
     id: str
+    origin: str = ""
+    destination: str = ""
+    departure: str = ""  # ISO timestamp
+    price: float = 0.0
     status: str = "on time"
     gate: str = ""
-    departure: str = ""
+
+
+class PaymentSeed(BaseModel):
+    id: str
+    booking_id: str
+    customer_id: str
+    amount: float
+    fare: Literal["flexible", "non-refundable"] = "flexible"
+    status: Literal["captured", "refunded"] = "captured"
+    note: str = ""
 
 
 class NoteSeed(BaseModel):
@@ -37,21 +51,34 @@ class NoteSeed(BaseModel):
 
 class DatabaseConfig(ExternalConfig):
     type: Literal["sqlite"] = "sqlite"
-    # "booking" holds bookings; "crm" holds customers, notes, the email outbox and flights.
-    domain: Literal["booking", "crm"] = "booking"
+    # "booking": bookings and flights; "crm": customers, notes and the email outbox;
+    # "payments": payments and their refunds.
+    domain: Literal["booking", "crm", "payments"] = "booking"
     path: Path | None = None  # None uses a temporary file that is removed on stop
     customers: list[CustomerSeed] = Field(default_factory=list)
     bookings: list[BookingSeed] = Field(default_factory=list)
     flights: list[FlightSeed] = Field(default_factory=list)
     notes: list[NoteSeed] = Field(default_factory=list)
+    payments: list[PaymentSeed] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _seeds_match_schema(self) -> "DatabaseConfig":
 
-        if self.domain == "booking" and (self.customers or self.flights or self.notes):
-            raise ValueError("the booking schema only takes bookings")
+        seeds = {
+            "bookings": self.bookings,
+            "flights": self.flights,
+            "customers": self.customers,
+            "notes": self.notes,
+            "payments": self.payments,
+        }
+        allowed = {
+            "booking": {"bookings", "flights"},
+            "crm": {"customers", "notes"},
+            "payments": {"payments"},
+        }[self.domain]
 
-        if self.domain == "crm" and self.bookings:
-            raise ValueError("the crm schema does not take bookings")
+        for name, rows in seeds.items():
+            if rows and name not in allowed:
+                raise ValueError(f"the {self.domain} schema does not take {name}")
 
         return self

@@ -67,8 +67,12 @@ class TestDatabaseDomains(unittest.TestCase):
         self.addCleanup(booking.stop)
         self.addCleanup(crm.stop)
 
-        self.assertEqual(set(booking.snapshot()), {"bookings"})
-        self.assertEqual(set(crm.snapshot()), {"customers", "flights", "notes", "outbox"})
+        payments = create_external(DatabaseConfig(name="p", domain="payments"), {}, {}).start()
+        self.addCleanup(payments.stop)
+
+        self.assertEqual(set(booking.snapshot()), {"bookings", "flights"})
+        self.assertEqual(set(crm.snapshot()), {"customers", "notes", "outbox"})
+        self.assertEqual(set(payments.snapshot()), {"payments"})
 
     def test_seeds_must_match_the_domain(self):
         with self.assertRaises(ValueError):

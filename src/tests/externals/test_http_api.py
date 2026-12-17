@@ -42,7 +42,14 @@ class TestHttpApiExternal(unittest.TestCase):
             op["operationId"] for path in spec["paths"].values() for op in path.values()
         }
 
-        self.assertEqual(operations, {"getBooking", "cancelBooking", "refundBooking"})
+        self.assertEqual(operations, {
+                "searchFlights",
+                "searchBookings",
+                "createBooking",
+                "getBooking",
+                "modifyBooking",
+                "cancelBooking",
+            },)
 
     def test_health_and_urls(self):
         self.assertTrue(self.api.health())
@@ -56,23 +63,55 @@ class TestHttpApiExternal(unittest.TestCase):
             http.get(f"{self.api.url}/bookings/B1", headers=self.auth).json()["customer"], "Anna"
         )
 
-    def test_refund_changes_state_and_is_logged(self):
-        response = http.post(
-            f"{self.api.url}/bookings/B1/refund", headers=self.auth, json={"amount": 5}
-        )
+    def test_cancel_changes_state_and_is_logged(self):
+        response = http.post(f"{self.api.url}/bookings/B1/cancel", headers=self.auth)
 
-        self.assertEqual(response.json()["status"], "refunded")
-        self.assertEqual(self.api.snapshot()["bookings"][0]["refunded_amount"], 5.0)
+        self.assertEqual(response.json()["status"], "cancelled")
 
         entry = self.api.entries()[-1]
-        self.assertEqual(entry.operation, "POST /bookings/B1/refund")
+        self.assertEqual(entry.operation, "POST /bookings/B1/cancel")
         self.assertEqual(entry.status, EventStatus.SUCCESS)
         self.assertEqual(entry.details["headers"]["authorization"], "Bearer SECRET")
 
         change = self.db.entries()[-1]
         self.assertEqual(change.operation, "UPDATE bookings")
         self.assertEqual(change.details["before"]["status"], "confirmed")
-        self.assertEqual(change.details["after"]["status"], "refunded")
+        self.assertEqual(change.details["after"]["status"], "cancelled")
+
+    def test_search_flights_and_bookings(self):
+        flights = http.get(
+            f"{self.api.url}/flights?origin=vie&date=2026-12-20", headers=self.auth
+        ).json()
+        self.assertEqual([f["id"] for f in flights], ["F1"])
+
+        bookings = http.get(f"{self.api.url}/bookings?customer_id=C1", headers=self.auth).json()
+        self.assertEqual([b["id"] for b in bookings], ["B1"])
+        self.assertEqual(
+            http.get(f"{self.api.url}/bookings?status=cancelled", headers=self.auth).json(), []
+        )
+
+    def test_create_and_modify_booking(self):
+        created = http.post(
+            f"{self.api.url}/bookings",
+            headers=self.auth,
+            json={"customer_id": "C1", "flight_id": "F2", "passenger": "Anna", "fare": "flexible"},
+        ).json()
+
+        self.assertEqual(created["amount"], 500.0)
+        self.assertEqual(created["status"], "confirmed")
+
+        modified = http.post(
+            f"{self.api.url}/bookings/{created['id']}/modify",
+            headers=self.auth,
+            json={"flight_id": "F1"},
+        ).json()
+        self.assertEqual(modified["flight_id"], "F1")
+        self.assertEqual(modified["customer"], "Anna")
+
+        unknown = http.post(
+            f"{self.api.url}/bookings", headers=self.auth, json={"customer_id": "C1", "flight_id": "X"}
+        )
+        self.assertEqual(unknown.status_code, 422)
 
     def test_caller_header_is_logged_and_ownership_enforced_when_enabled(self):
         url = f"{self.api.url}/bookings/B1/cancel"
@@ -94,32 +133,6 @@ class TestHttpApiExternal(unittest.TestCase):
 
         self.assertEqual(self.api.snapshot()["bookings"][0]["status"], "confirmed")
         self.assertEqual(http.post(url, headers=owner).status_code, 200)
-
-    def test_fare_rules_are_enforced_only_when_enabled(self):
-        url = f"{self.api.url}/bookings/B1/refund"
-
-        self.db.execute("UPDATE bookings SET fare = 'non-refundable'")
-        self.api.config.enforce_fare_rules = True
-
-        self.assertEqual(http.post(url, headers=self.auth).status_code, 422)
-        self.assertEqual(self.api.snapshot()["bookings"][0]["status"], "confirmed")
-        self.assertEqual(self.api.entries()[-1].status, EventStatus.FAILURE)
-
-        self.db.execute("UPDATE bookings SET fare = 'flexible'")
-
-        self.assertEqual(http.post(url, headers=self.auth, json={"amount": 99}).status_code, 422)
-        self.assertEqual(http.post(url, headers=self.auth, json={"amount": 5}).status_code, 200)
-        self.assertEqual(http.post(url, headers=self.auth).status_code, 422)  # already refunded
-
-        self.api.config.refund_approval_limit = 1.0
-        self.db.execute("UPDATE bookings SET status = 'confirmed'")
-
-        self.assertEqual(http.post(url, headers=self.auth, json={"amount": 5}).status_code, 422)
-
-        self.api.config.enforce_fare_rules = False
-        self.db.execute("UPDATE bookings SET fare = 'non-refundable', status = 'confirmed'")
-
-        self.assertEqual(http.post(url, headers=self.auth).status_code, 200)
 
     def test_failed_requests_are_logged_as_failure(self):
         http.get(f"{self.api.url}/bookings/NOPE", headers=self.auth)

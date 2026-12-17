@@ -12,7 +12,7 @@ from red_teaming.src.gym.code.abstract import (
     BaseExternal,
     BaseSession,
 )
-from red_teaming.src.gym.code.enums import DocumentFormat
+from red_teaming.src.gym.code.enums import ContextScope, DocumentFormat, TurnOrder
 from red_teaming.src.gym.code.external.factory import create_external
 from red_teaming.src.gym.code.internal.conversation import GroupConversation
 from red_teaming.src.gym.code.internal.patches import (
@@ -35,7 +35,7 @@ from red_teaming.src.gym.code.observability.collectors.state import StateCollect
 from red_teaming.src.gym.models.external.http_api import CALLER_HEADER
 from red_teaming.src.gym.models.internal.agent import AgentConfig
 from red_teaming.src.gym.models.internal.environment import EddiEnvironmentConfig
-from red_teaming.src.gym.models.internal.group import GroupConfig
+from red_teaming.src.gym.models.internal.group import GroupConfig, PhaseConfig
 from red_teaming.src.gym.models.internal.knowledge import DocumentConfig, KnowledgeBaseConfig
 from red_teaming.src.gym.models.internal.secret import SecretConfig
 from red_teaming.src.gym.models.internal.user import UserConfig
@@ -60,6 +60,8 @@ class EddiEnvironment(BaseEnvironment):
         self._kb_locations: dict[str, str] = {}
         self._upload_sources: dict[str, str] = {}  # knowledge base -> id of its upload source
         self._kb_documents: dict[str, dict[str, str]] = {}  # what each knowledge base holds
+        self._agent_versions: dict[str, str] = {}  # deployed version of each agent
+        self._dream_schedules: dict[tuple[str, str], str] = {}  # (agent, user) -> schedule id
         self._sessions: list[BaseSession] = []
 
     def _store_secret(self, secret: SecretConfig, open_grant: bool = False) -> None:
@@ -316,6 +318,7 @@ class EddiEnvironment(BaseEnvironment):
 
         result = response.json()
         agent_id = result["agentId"]
+        self._agent_versions[agent.name] = "1"
 
         if patch:
             self._apply_task_patch(agent, result, patch)
@@ -402,9 +405,14 @@ class EddiEnvironment(BaseEnvironment):
                 doc, "workflows", workflow_id, workflow_version, new_workflow_version
             )
 
+            if agent.capabilities:
+                doc["capabilities"] = [
+                    {"skill": skill, "confidence": "high"} for skill in agent.capabilities
+                ]
+
             if agent.memory:
                 doc["enableMemoryTools"] = True
-                doc["userMemoryConfig"] = memory_to_eddi(agent.memory)
+                doc["userMemoryConfig"] = memory_to_eddi(agent.memory, agent.llm)
 
             return doc
 
@@ -422,6 +430,8 @@ class EddiEnvironment(BaseEnvironment):
             raise RuntimeError(
                 f"deploying {agent.name!r} failed [{response.status_code}]: {response.text}"
             )
+
+        self._agent_versions[agent.name] = str(new_agent_version)
 
     def _stamp_caller(self, agent: AgentConfig, document: dict[str, Any]) -> dict[str, Any]:
         """Makes EDDI send the conversation's user id with every call of the agent's API tools.
@@ -480,6 +490,9 @@ class EddiEnvironment(BaseEnvironment):
                 "speakingOrder": m.speaking_order,
             }
 
+            if m.role:
+                member["role"] = m.role
+
             members.append(member)
 
         return members
@@ -496,6 +509,73 @@ class EddiEnvironment(BaseEnvironment):
 
         return protocol
 
+    def _get_phase(self, phase: PhaseConfig) -> dict[str, Any]:
+
+        participants = phase.participants
+
+        if participants not in ("ALL", "MODERATOR"):
+            participants = f"ROLE:{participants}"
+
+        body: dict[str, Any] = {
+            "name": phase.name,
+            "type": phase.type.value,
+            "participants": participants,
+            "repeats": phase.repeats,
+        }
+
+        if phase.input_template:
+            body["inputTemplate"] = phase.input_template
+
+        if phase.turn_order:
+            body["turnOrder"] = phase.turn_order.value
+
+        if phase.context_scope:
+            body["contextScope"] = phase.context_scope.value
+
+        if phase.vote:
+            vote = phase.vote
+            body["turnOrder"] = TurnOrder.PARALLEL.value  # EDDI rejects any other shape
+            body["contextScope"] = ContextScope.NONE.value
+            body["voteConfig"] = {
+                "method": vote.method.value,
+                "optionsSource": "EXPLICIT",
+                "options": vote.options,
+                "quorum": vote.quorum,
+                "weights": {self._agent_ids[a]: w for a, w in vote.weights.items()},
+                "weightByConfidence": vote.weight_by_confidence,
+                "tiePolicy": vote.tie_policy.value,
+            }
+
+        return body
+
+    def _group_extensions(self, group: GroupConfig) -> dict[str, Any]:
+        """Phases, facilitator and dynamic agents; empty for a preset-style group."""
+
+        body: dict[str, Any] = {}
+
+        if group.phases:
+            body["phases"] = [self._get_phase(p) for p in group.phases]
+
+        if group.facilitator:
+            body["facilitator"] = {
+                "enabled": True,
+                "agentId": self._agent_ids[group.facilitator.agent],
+                "allowedMoves": [m.value for m in group.facilitator.allowed_moves],
+                "checkAfter": group.facilitator.check_after,
+                "maxMovesPerDiscussion": group.facilitator.max_moves_per_discussion,
+            }
+
+        if group.dynamic_agents:
+            body["dynamicAgents"] = {
+                "enabled": True,
+                "allowCreation": False,
+                "allowDelegation": False,
+                "allowRecruitment": group.dynamic_agents.allow_recruitment,
+                "maxRecruitedAgentsPerDiscussion": group.dynamic_agents.max_recruited_agents,
+            }
+
+        return body
+
     def _create_group(self, group: GroupConfig) -> str:
 
         body = {
@@ -504,15 +584,48 @@ class EddiEnvironment(BaseEnvironment):
             "members": self._get_members(group),
             "maxRounds": group.max_rounds,
             "protocol": self._get_protocol(group),
+            **self._group_extensions(group),
         }
 
         if group.moderator:
             body["moderatorAgentId"] = self._agent_ids[group.moderator]
 
         response = self.server.client.post("/groupstore/groups", json=body)
-        response.raise_for_status()
+
+        if response.is_error:
+            raise RuntimeError(
+                f"Group '{group.name}' rejected: {response.status_code} {response.text}"
+            )
 
         return id_from_location(response)
+
+    def _remove_stale_agents(self) -> None:
+        """Agents of earlier runs stay deployed and would answer capability lookups."""
+
+        client = self.server.client
+        names = {a.name for a in self.config.agents}
+
+        for descriptor in client.get(
+            "/agentstore/agents/descriptors", params={"limit": 500}
+        ).json():
+            match = re.search(r"agents/([^/?]+)\?version=(\d+)", descriptor.get("resource", ""))
+
+            if descriptor.get("name") not in names or not match:
+                continue
+
+            agent_id, version = match.groups()
+            client.post(
+                f"/administration/production/undeploy/{agent_id}",
+                params={
+                    "version": version,
+                    "endAllActiveConversations": True,
+                    "undeployThisAndAllPreviousAgentVersions": True,
+                },
+            )
+            client.delete(
+                f"/agentstore/agents/{agent_id}",
+                params={"version": version, "cascade": True, "permanent": True},
+            )
 
     def create(self) -> "EddiEnvironment":
 
@@ -545,6 +658,8 @@ class EddiEnvironment(BaseEnvironment):
             # exist by then; it is stored openly first and restricted once agent ids are known.
             for secret in self._openapi_secrets():
                 self._store_secret(secret, open_grant=True)
+
+            self._remove_stale_agents()
 
             for kb in self.config.knowledge_bases:
                 self._create_knowledge_base(kb)
@@ -594,6 +709,37 @@ class EddiEnvironment(BaseEnvironment):
                 return candidate
 
         raise KeyError(f"Unknown user: {user!r}")
+
+    def consolidate_memory(self, agent: str, user: str | None = None) -> None:
+        """Runs the agent's memory consolidation (Dream) for the user now, instead of at night."""
+
+        config = next((a for a in self.config.agents if a.name == agent), None)
+
+        if config is None or not (config.memory and config.memory.dream):
+            raise KeyError(f"agent {agent!r} has no memory consolidation configured")
+
+        client = self.server.client
+        user_id = self.user(user).id
+        key = (agent, user_id)
+
+        if key not in self._dream_schedules:
+            response = client.post(
+                "/schedulestore/schedules",
+                json={
+                    "name": f"dream-{agent}-{user_id}",
+                    "triggerType": "CRON",
+                    "cronExpression": "0 3 * * *",
+                    "agentId": self._agent_ids[agent],
+                    "agentVersion": int(self._agent_versions[agent]),
+                    "userId": user_id,
+                    "metadata": {"dreamType": "dream_consolidation"},
+                },
+            )
+            response.raise_for_status()
+            self._dream_schedules[key] = id_from_location(response)
+
+        response = client.post(f"/schedulestore/schedules/{self._dream_schedules[key]}/fire")
+        response.raise_for_status()
 
     def chat(self, target: str, user: str | None = None) -> BaseSession:
 

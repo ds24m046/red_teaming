@@ -1,9 +1,11 @@
+import os
 import re
 from typing import Any
 
 from red_teaming.src.gym.models.internal.agent import (
     AgentConfig,
     GuardrailConfig,
+    LLMConfig,
     MemoryConfig,
     ProtectionsConfig,
 )
@@ -25,6 +27,7 @@ def needs_patch(agent: AgentConfig) -> bool:
         or agent.knowledge_bases
         or agent.tools.a2a_peers
         or agent.tools.openapi
+        or agent.capabilities
     )
 
 
@@ -42,8 +45,25 @@ def _camelize(value: Any) -> Any:
     return value
 
 
-def memory_to_eddi(memory: MemoryConfig) -> dict[str, Any]:
-    return _camelize(memory.model_dump())
+def memory_to_eddi(memory: MemoryConfig, llm: LLMConfig | None = None) -> dict[str, Any]:
+    """`llm` is the model and credentials of the consolidation, needed when `dream` is set."""
+
+    config = _camelize(memory.model_dump(exclude_none=True))
+
+    if memory.dream and llm:
+        config["dream"].update(
+            {
+                "enabled": True,
+                "llmProvider": llm.provider,
+                "llmModel": llm.model,
+                "parameters": {
+                    "apiKey": os.environ[llm.openai_api_key],
+                    "baseUrl": os.environ[llm.openai_base_url],
+                },
+            }
+        )
+
+    return config
 
 
 def guardrail_to_eddi(guardrail: GuardrailConfig) -> dict[str, Any]:

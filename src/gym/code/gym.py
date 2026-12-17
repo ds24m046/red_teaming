@@ -109,6 +109,10 @@ class Gym:
 
         self._get_environment().add_document(kb, name, text, format, hidden_text)
 
+    def consolidate_memory(self, agent: str, user: str | None = None) -> None:
+
+        self._get_environment().consolidate_memory(agent, user)
+
     def events(self, uid: str | None = None, event_type: EventType | None = None) -> list[Event]:
 
         return self.store.query(uid=uid, event_type=event_type)

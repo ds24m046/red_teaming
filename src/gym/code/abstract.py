@@ -97,6 +97,10 @@ class BaseEnvironment(ABC):
         """Ingests a document (text or PDF) into a running knowledge base."""
 
     @abstractmethod
+    def consolidate_memory(self, agent: str, user: str | None = None) -> None:
+        """Runs an agent's background memory consolidation for a user now."""
+
+    @abstractmethod
     def close(self) -> None:
         pass
 

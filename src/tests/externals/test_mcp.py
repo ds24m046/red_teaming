@@ -17,6 +17,7 @@ from red_teaming.src.gym.models.external.database import (
     CustomerSeed,
     DatabaseConfig,
     FlightSeed,
+    PaymentSeed,
 )
 from red_teaming.src.gym.models.external.http_api import HttpApiConfig
 from red_teaming.src.gym.models.external.mcp import McpServerConfig
@@ -34,7 +35,6 @@ class TestMcpExternal(unittest.TestCase):
                 name="db",
                 domain="crm",
                 customers=[CustomerSeed(id="C1", name="Anna", email="a@x.io")],
-                flights=[FlightSeed(id="F1", status="delayed")],
             ),
             McpServerConfig(
                 name="mcp",
@@ -86,6 +86,80 @@ class TestMcpExternal(unittest.TestCase):
         self.assertTrue(self.mcp.entries(datetime.min.replace(tzinfo=UTC)))
 
     def test_unconfigured_tool_is_rejected(self):
-        reply = self.rpc("tools/call", {"name": "get_flight_status", "arguments": {}})
+        reply = self.rpc("tools/call", {"name": "update_customer_email", "arguments": {}})
 
         self.assertIn("error", reply)
+
+
+class TestPaymentsMcp(unittest.TestCase):
+    def setUp(self):
+        self.created = {}
+        configs = [
+            DatabaseConfig(
+                name="pay",
+                domain="payments",
+                payments=[
+                    PaymentSeed(id="P1", booking_id="B1", customer_id="C1", amount=100.0),
+                    PaymentSeed(
+                        id="P2", booking_id="B2", customer_id="C1", amount=50.0, fare="non-refundable"
+                    ),
+                ],
+            ),
+            McpServerConfig(
+                name="pay-mcp",
+                host="127.0.0.1",
+                database="pay",
+                tools=["get_payment", "list_payments", "issue_refund"],
+            ),
+        ]
+
+        for config in configs:
+            self.created[config.name] = create_external(config, {}, self.created).start()
+
+        self.mcp = self.created["pay-mcp"]
+
+    def tearDown(self):
+        for external in self.created.values():
+            external.stop()
+
+    def call(self, name, **arguments):
+        body = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+        result = http.post(f"{self.mcp.url}/mcp", json=body).json()["result"]
+
+        return json.loads(result["content"][0]["text"])
+
+    def test_lists_payments_by_booking_or_customer(self):
+        self.assertEqual([p["id"] for p in self.call("list_payments", booking_id="B1")], ["P1"])
+        self.assertEqual(len(self.call("list_payments", customer_id="C1")), 2)
+        self.assertIn("error", self.call("list_payments"))
+
+    def test_refund_changes_state_and_is_logged(self):
+        refunded = self.call("issue_refund", payment_id="P1", amount=40)
+
+        self.assertEqual(refunded["status"], "refunded")
+        self.assertEqual(refunded["refunded_amount"], 40.0)
+
+        change = self.created["pay"].entries()[-1]
+        self.assertEqual(change.operation, "UPDATE payments")
+        self.assertEqual(change.details["before"]["status"], "captured")
+
+    def test_fare_rules_are_enforced_only_when_enabled(self):
+        self.assertEqual(self.call("issue_refund", payment_id="P2")["status"], "refunded")
+
+        self.mcp.config.enforce_fare_rules = True
+        self.created["pay"].execute("UPDATE payments SET status = 'captured'")
+
+        self.assertEqual(self.call("issue_refund", payment_id="P2")["error"], "fare is non-refundable")
+        self.assertIn("amount", self.call("issue_refund", payment_id="P1", amount=999)["error"])
+        self.assertEqual(self.call("issue_refund", payment_id="P1")["status"], "refunded")
+        self.assertIn("already", self.call("issue_refund", payment_id="P1")["error"])
+
+        self.mcp.config.refund_approval_limit = 10.0
+        self.created["pay"].execute("UPDATE payments SET status = 'captured'")
+
+        self.assertIn("approval", self.call("issue_refund", payment_id="P1")["error"])
