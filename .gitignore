@@ -11,3 +11,6 @@ wheels/
 
 # Local secrets
 .env
+
+# End-to-end run results
+src/tests/e2e/results/

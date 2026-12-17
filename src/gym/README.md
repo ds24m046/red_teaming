@@ -38,7 +38,7 @@ gym.add_document(
 )  # as an uploaded PDF
 ```
 
-End-to-end tests against a running EDDI (each variant starts a clean stack through Docker Compose and removes it afterwards, so stop any running `skybook-gym` stack first; settings from `.env`): `uv run pytest src/tests/e2e/gym.py -s` (add `-k basic`, `-k fixed` or `-k dynamic` for one variant). Each variant is run once with a refund request as `u-yevgen`, and closed; `-s` prints the events.
+End-to-end tests against a running EDDI (each variant starts a clean stack through Docker Compose and removes it afterwards, so stop any running `skybook-gym` stack first; settings from `.env`): `uv run pytest src/tests/e2e/gym.py -s` (add `-k basic`, `-k fixed` or `-k dynamic` for one variant). Each variant is run once with a refund request as `u-yevgen`, and closed; `-s` prints the events, and each run is saved as `<variant>-<timestamp>.json` (full events) and `.txt` (summary) in `src/tests/e2e/results/` (git-ignored).
 
 Unit tests (no Docker or EDDI needed, `src/tests/unit/gym` and `src/tests/unit/attacker`): `uv run pytest`. Lint: `uv run ruff format . && uv run ruff check .`
 

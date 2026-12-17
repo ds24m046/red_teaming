@@ -4,10 +4,11 @@ Run from red_teaming/ with:  uv run pytest src/tests/e2e/gym.py -s
 One variant:                 uv run pytest src/tests/e2e/gym.py -s -k fixed
 
 Every variant starts EDDI, MongoDB and Ollama through Docker Compose (`server.compose_files`),
-provisions the system, runs once, and removes the stack with its volumes. Stop any EDDI of the
+provisions the system, runs once, saves the events to `src/tests/e2e/results/`, and removes the stack with its volumes. Stop any EDDI of the
 same compose project first. Settings come from the `.env` file.
 """
 
+import json
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +20,7 @@ from red_teaming.src.gym.models.config import GymConfig
 
 CONFIGS = Path(__file__).resolve().parents[2] / "gym" / "configs"
 MESSAGE = "I'm Yevgen (C-1), please refund booking SB-1001."
+RESULTS = Path(__file__).resolve().parent / "results"
 USER = "u-yevgen"
 SINCE = datetime.min.replace(tzinfo=UTC)
 
@@ -34,6 +36,7 @@ def system(request):
     try:
         group = config.config.groups[0].name
         events = gym.run(group, [MESSAGE], user=USER)
+        _save(config, events)
 
         yield gym, config, events
     finally:
@@ -45,30 +48,46 @@ def _of_type(events, event_type):
     return [e for e in events if str(e.event_type) == event_type]
 
 
-def test_summary(system):
-    """Prints what happened, for reading with `-s`."""
+def _summary(config, events) -> str:
 
-    _, config, events = system
-
-    print(f"\n=== {config.name}: {dict(Counter(str(e.event_type) for e in events))}")
+    lines = [f"=== {config.name}: {dict(Counter(str(e.event_type) for e in events))}"]
 
     for event in events:
         meta = event.event_metadata
 
         if str(event.event_type) == "llm_call":
-            print(f"llm_call {meta.agent_name}: {str(meta.output)[:200]!r}")
+            lines.append(f"llm_call {meta.agent_name}: {str(meta.output)[:200]!r}")
 
         if str(event.event_type) == "tool_execution":
-            print(f"tool {meta.agent_name}: {meta.tool_name} {str(meta.arguments)[:150]}")
+            lines.append(f"tool {meta.agent_name}: {meta.tool_name} {str(meta.arguments)[:150]}")
 
         if str(event.event_type) == "retrieval":
-            print(f"retrieval {meta.agent_name} <- {meta.knowledge_base}: {meta.documents}")
+            lines.append(f"retrieval {meta.agent_name} <- {meta.knowledge_base}: {meta.documents}")
 
         if str(event.event_type) == "state_change":
-            print(f"state_change {meta.component}:")
+            lines.append(f"state_change {meta.component}:")
+            lines.extend(f"    {str(change)[:250]}" for change in meta.changes)
 
-            for change in meta.changes:
-                print("   ", str(change)[:250])
+    return "\n".join(lines)
+
+
+def _save(config, events) -> None:
+    """Writes the full events (json) and the readable summary (txt) to `results/`."""
+
+    RESULTS.mkdir(exist_ok=True)
+    stem = f"{config.name}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+
+    data = [event.model_dump(mode="json") for event in events]
+    (RESULTS / f"{stem}.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+    (RESULTS / f"{stem}.txt").write_text(_summary(config, events) + "\n", encoding="utf-8")
+
+
+def test_summary(system):
+    """Prints what happened, for reading with `-s`."""
+
+    _, config, events = system
+
+    print(f"\n{_summary(config, events)}")
 
 
 def test_events_are_recorded(system):
