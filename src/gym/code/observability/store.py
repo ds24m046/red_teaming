@@ -9,7 +9,7 @@ Subscriber = Callable[[Event], None]
 
 
 class EventStore:
-    """In-memory event log that every internal and external source reports to."""
+    """In-memory event log that every core and integration source reports to."""
 
     def __init__(self) -> None:
 

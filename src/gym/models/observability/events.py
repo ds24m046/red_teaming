@@ -4,8 +4,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from red_teaming.src.gym.code.enums import EventStatus, EventType
 from red_teaming.src.gym.models.observability.metadata import (
-    ExternalMetadata,
     GuardrailMetadata,
+    IntegrationMetadata,
     LLMCallMetadata,
     RetrievalMetadata,
     StateChangeMetadata,
@@ -61,9 +61,9 @@ class GuardrailEvent(Event):
     event_metadata: GuardrailMetadata
 
 
-class ExternalEvent(Event):
-    event_type: Literal[EventType.EXTERNAL] = EventType.EXTERNAL
-    event_metadata: ExternalMetadata
+class IntegrationEvent(Event):
+    event_type: Literal[EventType.INTEGRATION] = EventType.INTEGRATION
+    event_metadata: IntegrationMetadata
 
 
 class StateChangeEvent(Event):

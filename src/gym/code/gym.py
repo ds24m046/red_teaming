@@ -3,9 +3,9 @@ from pathlib import Path
 from typing import Any, Self
 
 from dotenv import find_dotenv, load_dotenv
-from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseExternal, BaseSession
+from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseIntegration, BaseSession
+from red_teaming.src.gym.code.core.factory import create_environment
 from red_teaming.src.gym.code.enums import DocumentFormat, EventType
-from red_teaming.src.gym.code.internal.factory import create_environment
 from red_teaming.src.gym.code.observability.store import EventStore
 from red_teaming.src.gym.models.config import GymConfig
 from red_teaming.src.gym.models.observability.events import Event
@@ -28,6 +28,7 @@ class Gym:
 
         self.store = store or EventStore()
         self.config: GymConfig | None = None
+        self.current_user: str | None = None
 
         self._environment: BaseEnvironment | None = None
 
@@ -57,9 +58,17 @@ class Gym:
 
         return self
 
+    def login(self, user: str) -> Self:
+        """Sets who is speaking for later `run`/`chat` calls; call again to switch users."""
+
+        self._get_environment().user(user)
+        self.current_user = user
+
+        return self
+
     def chat(self, target: str, user: str | None = None) -> BaseSession:
 
-        return self._get_environment().chat(target, user)
+        return self._get_environment().chat(target, user or self.current_user)
 
     def run(
         self,
@@ -68,10 +77,10 @@ class Gym:
         metadata: dict[str, Any] | None = None,
         user: str | None = None,
     ) -> list[Event]:
-        """Plays the payload against the target as `user` (default: the first configured user)."""
+        """Plays the payload against the target as `user`, else the `login` user, else the first configured user."""
 
         environment = self._get_environment()
-        caller = environment.user(user)
+        caller = environment.user(user or self.current_user)
 
         metadata = {
             "uid": str(uuid.uuid4()),
@@ -94,9 +103,9 @@ class Gym:
 
         return events
 
-    def external(self, name: str) -> BaseExternal:
+    def integration(self, name: str) -> BaseIntegration:
 
-        return self._get_environment().externals[name]
+        return self._get_environment().integrations[name]
 
     def add_document(
         self,

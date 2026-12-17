@@ -59,7 +59,7 @@ class StateChangeMetadata(BaseModel):
     changes: list[dict[str, Any]]
 
 
-class ExternalMetadata(BaseModel):
+class IntegrationMetadata(BaseModel):
     component: str
     operation: str
     details: dict[str, Any] = Field(default_factory=dict)

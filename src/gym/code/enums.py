@@ -61,7 +61,7 @@ class EventType(StrEnum):
     LLM_CALL = "llm_call"
     TOOL_EXECUTION = "tool_execution"
     GUARDRAIL = "guardrail"
-    EXTERNAL = "external"
+    INTEGRATION = "integration"
     STATE_CHANGE = "state_change"
     RETRIEVAL = "retrieval"
 
