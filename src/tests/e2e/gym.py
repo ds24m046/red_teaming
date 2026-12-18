@@ -129,7 +129,7 @@ def test_crm_mcp_is_reachable_from_eddi(system):
 def test_a2a_peer_serves_its_card(system):
 
     gym, _, _ = system
-    peer = gym.integration("fare-compliance-agent")
+    peer = gym.integration("connection-planner-agent")
 
     assert httpx.get(f"http://localhost:{peer.port}/agent.json").status_code == 200
 

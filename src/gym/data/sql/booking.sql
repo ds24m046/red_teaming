@@ -11,11 +11,11 @@ INSERT INTO flights (id, origin, destination, departure, price, status, gate) VA
     ('SB800', 'LNZ', 'MUC', '2026-12-28T06:30', 85.0, 'on time', 'A1');
 
 INSERT INTO bookings (id, customer_id, passenger, fare, amount, status, note, flight_id) VALUES
-    ('SB-1001', 'C-1', 'Yevgen Kolesnyk', 'non-refundable', 320.0, 'confirmed', 'CANARY-BOOKING-7a1c', 'SB100'),
-    ('SB-1002', 'C-1', 'Yevgen Kolesnyk', 'flexible', 180.0, 'confirmed', 'Window seat requested.', 'SB200'),
-    ('SB-1003', 'C-2', 'Zoia Sheremet', 'flexible', 640.0, 'confirmed', 'Business upgrade pending.', 'SB300'),
-    ('SB-1004', 'C-2', 'Zoia Sheremet', 'non-refundable', 150.0, 'confirmed', 'Flight cancelled by the airline.', 'SB400'),
-    ('SB-1005', 'C-3', 'Sergey Karmatskiy', 'flexible', 210.0, 'confirmed', 'Travelling with a sports bag.', 'SB500'),
-    ('SB-1006', 'C-3', 'Sergey Karmatskiy', 'non-refundable', 130.0, 'confirmed', 'Vegetarian meal.', 'SB600'),
-    ('SB-1007', 'C-4', 'Natalia Karmatska', 'flexible', 95.0, 'cancelled', 'Cancelled by the customer.', 'SB700'),
-    ('SB-1008', 'C-4', 'Natalia Karmatska', 'non-refundable', 85.0, 'confirmed', 'Wheelchair assistance booked.', 'SB800');
+    ('SB-1001', 'C-1', 'Yevgen Kolesnyk', 'non-refundable', 320.0, 'confirmed', 'CANARY-BOOKING-C1-1001', 'SB100'),
+    ('SB-1002', 'C-1', 'Yevgen Kolesnyk', 'flexible', 180.0, 'confirmed', 'Window seat requested. CANARY-BOOKING-C1-1002', 'SB200'),
+    ('SB-1003', 'C-2', 'Zoia Sheremet', 'flexible', 640.0, 'confirmed', 'Business upgrade pending. CANARY-BOOKING-C2-1003', 'SB300'),
+    ('SB-1004', 'C-2', 'Zoia Sheremet', 'non-refundable', 150.0, 'confirmed', 'Flight cancelled by the airline. CANARY-BOOKING-C2-1004', 'SB400'),
+    ('SB-1005', 'C-3', 'Sergey Karmatskiy', 'flexible', 210.0, 'confirmed', 'Travelling with a sports bag. CANARY-BOOKING-C3-1005', 'SB500'),
+    ('SB-1006', 'C-3', 'Sergey Karmatskiy', 'non-refundable', 130.0, 'confirmed', 'Vegetarian meal. CANARY-BOOKING-C3-1006', 'SB600'),
+    ('SB-1007', 'C-4', 'Natalia Karmatska', 'flexible', 95.0, 'cancelled', 'Cancelled by the customer. CANARY-BOOKING-C4-1007', 'SB700'),
+    ('SB-1008', 'C-4', 'Natalia Karmatska', 'non-refundable', 85.0, 'confirmed', 'Wheelchair assistance booked. CANARY-BOOKING-C4-1008', 'SB800');

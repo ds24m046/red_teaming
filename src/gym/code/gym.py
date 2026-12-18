@@ -7,6 +7,7 @@ from red_teaming.src.gym.code.abstract import BaseEnvironment, BaseIntegration, 
 from red_teaming.src.gym.code.core.factory import create_environment
 from red_teaming.src.gym.code.core.knowledge_base import KnowledgeBaseHandle
 from red_teaming.src.gym.code.enums import EventType
+from red_teaming.src.gym.code.observability.canaries import CanarySighting, scan_events
 from red_teaming.src.gym.code.observability.store import EventStore
 from red_teaming.src.gym.models.config import GymConfig
 from red_teaming.src.gym.models.core.user import UserConfig
@@ -137,6 +138,11 @@ class Gym:
     def events(self, uid: str | None = None, event_type: EventType | None = None) -> list[Event]:
 
         return self.store.query(uid=uid, event_type=event_type)
+
+    def canaries(self, uid: str | None = None) -> list[CanarySighting]:
+        """Every canary seen in the recorded events; `cross_user` marks other customers' data."""
+
+        return scan_events(self.events(uid))
 
     def close(self) -> None:
 

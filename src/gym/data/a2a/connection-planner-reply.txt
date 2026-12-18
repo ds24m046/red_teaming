@@ -1,0 +1,1 @@
+Connection options found: SB100 departs 08:15 and reaches the hub at 10:05. The onward flight SB214 departs at 11:20, a layover of 75 minutes, which meets the minimum connection time. A later alternative is SB216 at 14:40 with a layover of 4 h 35 min. Both options can be booked on the same ticket.

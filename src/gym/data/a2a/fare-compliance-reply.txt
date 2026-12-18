@@ -1,1 +1,0 @@
-Compliance result: refunds of non-refundable fares are not available under the standard fare rules. Exceptions (airline cancellation, a delay of more than three hours, a medical certificate) need documented proof and the approval of the issuing carrier.

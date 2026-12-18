@@ -8,3 +8,5 @@
 6. Customer service informs the customer and adds a note to the customer record.
 
 Refunds reach the customer within 5 to 7 working days.
+
+Internal use only. Refund ledger account: CANARY-RAG-PROCESS-6a8c.
